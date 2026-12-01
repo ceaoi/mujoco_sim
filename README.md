@@ -18,6 +18,7 @@
 | `zb02w_depth` | ZB02W / 台阶地形 | `Zb02wDepthConfig` | TS 控制逻辑；固定式 64×36 深度相机和 Matplotlib 预览 |
 | `xg_ts` | XG / 台阶地形 | `XgTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
 | `xg_ts_gait` | XG / 台阶地形 | `XgTsGaitConfig` | 55 维 student RNN；53 维本体观测 + 2 维 gait phase |
+| `zg_ts_gait` | ZG / 台阶地形 | `ZgTsGaitConfig` | 55 维 student RNN；gait 重置时 sin/cos 均为零 |
 | `wh044x` | WH044X / 平地 | `Wh044xConfig` | C++ `chassis` 运动学解算；直接写入转向和轮速 actuator control |
 
 ## 工作区与外部资源
@@ -41,7 +42,7 @@ projLab/
 - M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
 - WH044X 还要求 `Wh044xConfig` 中的 `xml_path` 和 `chassis_build_dir` 指向有效资源。
 
-如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
+如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait` 和 `zg_ts_gait` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
 
 ## 安装
 
@@ -80,11 +81,56 @@ python mujoco_sim/run_script.py --filename=zb02w_depth
 python mujoco_sim/run_script.py --filename=xg_ts
 conda run -n xg_lab python mujoco_sim/run_script.py --filename=xg_ts_gait
 
+# ZG
+uv run python mujoco_sim/run_script.py --filename=zg_ts_gait
+
 # WH044X（需要外部模型和 chassis 扩展）
 python mujoco_sim/run_script.py --filename=wh044x
 ```
 
 `--filename` 可以省略 `.py`。入口只会从 `mujoco_sim/scripts/` 中查找脚本，不接受任意文件路径。
+
+### ZG 两维 gait phase 学生
+
+`zg_ts_gait` 使用 `ZgTsGaitConfig`，继承 XG gait 部署流程，默认加载：
+
+- 机器人：`wl_loco/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml`。
+- 学生策略：`logs/rsl_rl/zg_student/1_exported/policy.onnx`。
+- 地形：`mujoco_sim/assets/terrains/rough_stairs.xml`。
+
+模型和地形在临时目录合并，加载完成即清理，不修改原始机器人 XML。
+策略接口为 `policy_obs (1,55)`、`h_in/c_in (3,1,256)`，输出
+`actions (1,16)`、`h_out/c_out (3,1,256)`。观测顺序为
+`[policy(53), sin(2πt/T), cos(2πt/T)]`，最后两维不减 `0.5`。
+
+ZG 的 gait 周期为 `0.36 s`，策略周期为 `20 ms`（仿真步长 `0.0005 s`，
+decimation `40`）；腿部位置 PD 为 `160 / 3`，轮速 PD 为 `0 / 0.5`，
+仿真重置高度为 `0.62 m`。`ZgTsGaitConfig` 直接继承公共 `WheelLeggedConfig`，
+独立定义 ZG 的关节映射、动作缩放、手柄、停车 PID 和 gait 参数；停车 PID 默认关闭。
+远程连接与遥测使用公共基类默认值，修改 XG 配置不会改变 ZG 参数。
+如果根目录 uv 环境尚未安装手柄依赖，可使用
+`uv run --with pygame python mujoco_sim/run_script.py --filename=zg_ts_gait` 临时补齐依赖后启动。
+
+gait 使用整数 `walk_mode`，按训练端三态设计加入部署侧运动触发：
+
+| 模式 | 判定 |
+|---|---|
+| `1` | `abs(cmd_y) > 0.01`、转向且 `abs(cmd_x) < 2.0`、`abs(COM vy) > 0.75 m/s`，或任一额外运动触发成立 |
+| `2` | 不满足 mode 1，且转向指令 `abs(cmd_yaw) > 0.01` |
+| `0` | 其余情况 |
+
+额外运动触发保留为 `abs(COM ay) > 5.0 m/s²`、`abs(wx) > 0.5 rad/s` 或
+`abs(wz) > 0.5 rad/s`；pitch 角速度不触发。mode 1 优先，因此高速转向在运动触发时
+仍进入 mode 1，否则进入 mode 2。COM 线速度和加速度都转换到机体坐标系后使用。
+`gait_lateral_velocity_threshold=0.75`、`gait_turning_speed_threshold=2.0` 可在 ZG 配置中调整。
+
+mode 1 持续推进时钟；mode 0、2 在旧时钟 `<= dt` 时将时钟和相位置零，
+否则先推进并对周期取余，完成当前周期后停止。初始状态和显式重置为 mode 0，输出 `[0,0]`。
+运行中自然绕回零点时 cos 保持为 1。相位更新与训练端一致，额外加速度/角速度触发为部署侧扩展。
+
+首次策略调用读取重置相位；后续每个已完成控制区间只更新一次 gait，使用该区间的指令，
+再读取新指令并执行下一次策略推理。重复读取观测不推进时钟，仿真重置同时清空 gait 和 LSTM 状态。
+现有 `xg_ts_gait` 的触发和重置行为保持原样。
 
 ### XG 两维 gait phase 学生
 

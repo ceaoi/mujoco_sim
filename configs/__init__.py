@@ -12,7 +12,7 @@ from .zb02w_cfg import (
     Zb02wUprightConfig,
     Zb02wUprightTsConfig,
 )
-
+from .zg_cfg import ZgTsGaitConfig
 
 __all__ = [
     "MUJOCO_SIM_ROOT",
@@ -25,6 +25,7 @@ __all__ = [
     "XgFlatConfig",
     "XgTsConfig",
     "XgTsGaitConfig",
+    "ZgTsGaitConfig",
     "Zb02wFlatConfig",
     "Zb02wGyrateConfig",
     "Zb02wUprightConfig",

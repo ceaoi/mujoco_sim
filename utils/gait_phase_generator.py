@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from mujoco_sim.configs import M20FlatConfig, XgTsGaitConfig
+from mujoco_sim.configs import M20FlatConfig, XgTsGaitConfig, ZgTsGaitConfig
 
 
 class GaitPhaseGenerator:
@@ -129,4 +129,53 @@ class XgGaitPhaseGenerator:
         angle = np.float32(2.0 * math.pi) * self.clock / self.period
         self.phase_a = np.sin(angle)
         self.phase_b = np.cos(angle)
+        return self.observation
+
+
+class ZgGaitPhaseGenerator:
+    """Three-state ZG gait clock with additional acceleration/rate triggers."""
+
+    def __init__(self, config: ZgTsGaitConfig):
+        self.period = np.float32(config.gait_period)
+        self.dt = np.float32(config.control_decimation * config.simulation_dt)
+        self.phase_scale = np.float32(2 * math.pi / config.gait_period)
+        self.command_threshold = np.float32(config.gait_command_threshold)
+        self.turning_speed_threshold = np.float32(config.gait_turning_speed_threshold)
+        self.acceleration_threshold = np.float32(config.gait_acceleration_threshold)
+        self.angular_velocity_threshold = np.float32(config.gait_angular_velocity_threshold)
+        self.reset()
+
+    def reset(self) -> None:
+        self.clock = np.float32(0.0)
+        self.phase_a = np.float32(0.0)
+        self.phase_b = np.float32(0.0)
+        self.walk_mode = 0
+
+    @property
+    def observation(self) -> np.ndarray:
+        """Read phases without advancing the clock; stopped phases are both zero."""
+        return np.array([self.phase_a, self.phase_b], dtype=np.float32)
+
+    def update(
+        self, cmd: np.ndarray, base_com_vy: float, base_com_ay: float, base_ang_vel: np.ndarray
+    ) -> np.ndarray:
+        """Advance using the completed interval's command and measured motion."""
+        command = np.asarray(cmd, dtype=np.float32)
+        angular_velocity = np.asarray(base_ang_vel, dtype=np.float32)
+        turning = np.abs(command[2]) > self.command_threshold
+        diagonal_support = (
+            np.abs(command[1]) > self.command_threshold
+            or (turning and np.abs(command[0]) < self.turning_speed_threshold)
+            or np.abs(np.float32(base_com_ay)) > self.acceleration_threshold
+            or np.abs(angular_velocity[0]) > self.angular_velocity_threshold
+            or np.abs(angular_velocity[2]) > self.angular_velocity_threshold
+        )
+        self.walk_mode = 1 if diagonal_support else (2 if turning else 0)
+        reset = (self.walk_mode != 1) and (self.clock <= self.dt)
+        self.clock = np.remainder(self.clock + self.dt, self.period)
+        if reset:
+            self.clock = np.float32(0.0)
+        angle = self.clock * self.phase_scale
+        self.phase_a = np.sin(angle)
+        self.phase_b = np.float32(0.0) if reset else np.cos(angle)
         return self.observation
