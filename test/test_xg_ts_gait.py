@@ -13,7 +13,6 @@ from mujoco_sim.scripts.xg_ts import XgTsDeploy
 from mujoco_sim.scripts.xg_ts_gait import XgTsGaitDeploy
 from mujoco_sim.utils.gait_phase_generator import XgGaitPhaseGenerator
 
-
 MINIMAL_MJCF = """
 <mujoco>
   <worldbody>
@@ -31,7 +30,7 @@ def test_gait_config_inherits_current_xg_control_parameters():
     gait = XgTsGaitConfig()
     assert replace(gait, num_obs=53).__dict__ == {
         **base.__dict__,
-        "gait_period": 0.36,
+        "gait_period": 0.32,
         "gait_command_threshold": 0.01,
         "gait_acceleration_threshold": 5.0,
         "gait_angular_velocity_threshold": 0.5,
@@ -221,8 +220,8 @@ def test_phase_advances_once_per_completed_interval_using_previous_command(monke
     assert deploy.gait.clock == np.float32(0.04)
     assert deploy.gait.walk_mode
     assert deploy.cmd[1] == 0.0
-    for phase, clock in zip(policy_phases[1:], [0.02, 0.04]):
-        angle = 2 * np.pi * clock / 0.36
+    for phase, clock in zip(policy_phases[1:], [0.02, 0.04], strict=True):
+        angle = 2 * np.pi * clock / deploy.gait.period
         np.testing.assert_allclose(phase, [np.sin(angle), np.cos(angle)], atol=1.0e-6)
     for _ in range(40):
         deploy.step()

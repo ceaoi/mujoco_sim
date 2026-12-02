@@ -41,7 +41,7 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     num_obs_hist: int = 10
 
     cmd_init: tuple[float, ...] = (0.0, 0.0, 0.0)
-    cmd_range: tuple[float, ...] = (4.0, 0.8, 1.5)
+    cmd_range: tuple[float, ...] = (4.0, 1.5, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
     max_command_rate: tuple[float, ...] = (5.0, 5.0, 5.0)
     wheel_action_vel_deadzone: float = 0.0
@@ -52,8 +52,9 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = True
 
-    gait_period: float = 0.36
+    gait_period: float = 0.5
     gait_command_threshold: float = 0.01
+    gait_lateral_velocity_threshold: float = 0.75
     gait_turning_speed_threshold: float = 2.0
     gait_acceleration_threshold: float = 5.0
     gait_angular_velocity_threshold: float = 2.5

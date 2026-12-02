@@ -8,7 +8,7 @@ from .base_cfg import MUJOCO_SIM_ROOT, PROJECT_ROOT, WheelLeggedConfig
 class XgFlatConfig(WheelLeggedConfig):
     """XG feed-forward policy deployment on flat terrain."""
 
-    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_teacher_flat1/1_exported/policy.onnx"
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_flat/1_exported/policy.onnx"
     xml_path: Path = PROJECT_ROOT / "wl_loco/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
 
     simulation_dt: float = 0.0005
@@ -26,7 +26,7 @@ class XgFlatConfig(WheelLeggedConfig):
     kpsVel: tuple[float, ...] = (0.0,) * 4
     kdsVel: tuple[float, ...] = (0.2,) * 4
     default_angles_leg: tuple[float, ...] = (
-        -0.05, 0.05, -0.05, 0.05,
+        0.0, 0.0, 0.0, 0.0,
         0.4, 0.4, -0.4, -0.4,
         -0.8, -0.8, 0.8, 0.8,
     )
@@ -37,11 +37,11 @@ class XgFlatConfig(WheelLeggedConfig):
 
     num_actions: int = 16
     num_actions_pos: int = 12
-    num_obs: int = 53
+    num_obs: int = 55
     num_obs_hist: int = 10
 
     cmd_init: tuple[float, ...] = (0.0, 0.0, 0.0)
-    cmd_range: tuple[float, ...] = (4.0, 0.8, 1.5)
+    cmd_range: tuple[float, ...] = (2.0, 0.5, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
     wheel_action_vel_deadzone: float = 0.0
     wheel_stop_pid_enabled: bool = False
@@ -51,6 +51,12 @@ class XgFlatConfig(WheelLeggedConfig):
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = False
 
+    gait_period: float = 0.4
+    gait_command_threshold: float = 0.01
+    gait_turning_speed_threshold: float = 2.0
+    gait_acceleration_threshold: float = 5.0
+    gait_angular_velocity_threshold: float = 2.5
+
 
 @dataclass(frozen=True, kw_only=True)
 class XgTsConfig(XgFlatConfig):
@@ -58,6 +64,12 @@ class XgTsConfig(XgFlatConfig):
 
     policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_student/1_exported/policy.onnx"
     terrain_xml_path: Path | None = MUJOCO_SIM_ROOT / "assets/terrains/rough_stairs.xml"
+    num_obs: int = 53
+    default_angles_leg: tuple[float, ...] = (
+        -0.05, 0.05, -0.05, 0.05,
+        0.4, 0.4, -0.4, -0.4,
+        -0.8, -0.8, 0.8, 0.8,
+    )
     is_rnn: bool = True
 
 

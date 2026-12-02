@@ -7,10 +7,22 @@ import pytest
 import torch
 
 from mujoco_sim import run_script
-from mujoco_sim.configs import MUJOCO_SIM_ROOT, PROJECT_ROOT, WheelLeggedConfig, XgTsGaitConfig, ZgTsGaitConfig
+from mujoco_sim.configs import (
+    MUJOCO_SIM_ROOT,
+    PROJECT_ROOT,
+    WheelLeggedConfig,
+    XgFlatConfig,
+    XgTsGaitConfig,
+    ZgTsGaitConfig,
+)
 from mujoco_sim.scripts.xg_ts import XgTsDeploy
 from mujoco_sim.scripts.zg_ts_gait import ZgTsGaitDeploy
 from mujoco_sim.utils.gait_phase_generator import XgGaitPhaseGenerator, ZgGaitPhaseGenerator
+
+
+@pytest.fixture(params=[XgFlatConfig, ZgTsGaitConfig], ids=["xg_flat", "zg"])
+def gait_config(request):
+    return request.param()
 
 
 def test_config_and_real_model_joint_mapping():
@@ -30,19 +42,19 @@ def test_config_and_real_model_joint_mapping():
     assert config.num_obs == 55 and config.num_actions == 16 and config.is_rnn
     assert config.num_actions_pos == 12 and config.num_obs_hist == 10
     assert config.cmd_init == (0.0, 0.0, 0.0)
-    assert config.cmd_range == (4.0, 0.8, 1.5)
+    assert config.cmd_range == (4.0, 1.5, 1.5)
     assert config.cmd_deadzone == (0.0001, 0.01, 0.01)
     assert config.max_command_rate == (5.0, 5.0, 5.0)
     assert config.wheel_action_vel_deadzone == 0.0
     assert not config.wheel_stop_pid_enabled
     assert (config.wheel_stop_pid_kp, config.wheel_stop_pid_ki, config.wheel_stop_pid_kd) == (1.0, 2.0, 0.00005)
     assert config.wheel_stop_pid_output_limit == 20.0
-    assert config.gait_period == 0.36
+    assert config.gait_period == 0.5
     assert config.gait_command_threshold == 0.01
     assert config.gait_lateral_velocity_threshold == 0.75
     assert config.gait_turning_speed_threshold == 2.0
     assert config.gait_acceleration_threshold == 5.0
-    assert config.gait_angular_velocity_threshold == 0.5
+    assert config.gait_angular_velocity_threshold == 2.5
     with pytest.raises(FrozenInstanceError):
         config.gait_period = 1.0
 
@@ -59,8 +71,8 @@ def test_config_and_real_model_joint_mapping():
 
 
 @pytest.mark.parametrize("extra_motion_triggers", [False, True])
-def test_phases_match_independent_torch_reference_over_long_sequences(extra_motion_triggers):
-    config = ZgTsGaitConfig()
+def test_phases_match_independent_torch_reference_over_long_sequences(extra_motion_triggers, gait_config):
+    config = gait_config
     gait = ZgGaitPhaseGenerator(config)
     clock = torch.zeros(1, dtype=torch.float32)
     dt = config.simulation_dt * config.control_decimation
@@ -73,8 +85,8 @@ def test_phases_match_independent_torch_reference_over_long_sequences(extra_moti
         ((0.0, 0.0, -0.3), 0.0, (0.0, 0.0, 0.0), 21),
         ((0.0, 0.0, 0.0), 5.00001, (0.0, 0.0, 0.0), 25),
         ((0.0, 0.0, 0.0), -5.00001, (0.0, 0.0, 0.0), 25),
-        ((0.0, 0.0, 0.0), 0.0, (-0.6, 0.0, 0.0), 25),
-        ((0.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.6), 25),
+        ((0.0, 0.0, 0.0), 0.0, (-2.6, 0.0, 0.0), 25),
+        ((0.0, 0.0, 0.0), 0.0, (0.0, 0.0, 2.6), 25),
         ((0.0, 0.0, 0.0), 0.0, (0.0, 2.0, 0.0), 100),
         ((0.0, 0.0, 0.02), 0.0, (0.0, 0.0, 0.0), 5),
         ((0.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.0), 100),
@@ -122,8 +134,8 @@ def test_phases_match_independent_torch_reference_over_long_sequences(extra_moti
 
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 @pytest.mark.parametrize("speed, expected", [(1.99999, 1), (2.0, 2), (2.00001, 2)])
-def test_turning_forward_speed_boundary(sign, speed, expected):
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_turning_forward_speed_boundary(sign, speed, expected, gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     gait.update(np.array([sign * speed, 0.0, -0.2]), 0.0, 0.0, np.zeros(3))
     assert gait.walk_mode == expected
     if expected == 2:
@@ -132,29 +144,29 @@ def test_turning_forward_speed_boundary(sign, speed, expected):
 
 
 @pytest.mark.parametrize("yaw", [-0.010001, -0.01, -0.009999, 0.009999, 0.01, 0.010001])
-def test_high_speed_turning_command_boundary(yaw):
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_high_speed_turning_command_boundary(yaw, gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     gait.update(np.array([2.0, 0.0, yaw]), 0.0, 0.0, np.zeros(3))
     assert gait.walk_mode == (2 if abs(yaw) > 0.01 else 0)
     np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
 
 
 @pytest.mark.parametrize("signal", ["cmd_y", "com_vy", "ay", "wx", "wz"])
-def test_mode_one_triggers_take_priority_over_high_speed_turning(signal):
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_mode_one_triggers_take_priority_over_high_speed_turning(signal, gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     command = np.array([3.0, -0.2 if signal == "cmd_y" else 0.0, 0.2])
     vy = -0.8 if signal == "com_vy" else 0.0
     ay = -5.1 if signal == "ay" else 0.0
     omega = np.zeros(3)
     if signal in ("wx", "wz"):
-        omega[0 if signal == "wx" else 2] = -0.6
+        omega[0 if signal == "wx" else 2] = -1.01 * gait_config.gait_angular_velocity_threshold
     gait.update(command, vy, ay, omega)
     assert gait.walk_mode == 1
     assert gait.clock == gait.dt
 
 
-def test_subthreshold_lateral_and_yaw_commands_do_not_combine_by_norm():
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_subthreshold_lateral_and_yaw_commands_do_not_combine_by_norm(gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     gait.update(np.array([0.0, 0.008, 0.008]), 0.0, 0.0, np.zeros(3))
     assert gait.walk_mode == 0
     np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
@@ -162,8 +174,8 @@ def test_subthreshold_lateral_and_yaw_commands_do_not_combine_by_norm():
 
 @pytest.mark.parametrize("source, target", [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2), (2, 0)])
 @pytest.mark.parametrize("old_clock", [0.0, 0.02, 0.1])
-def test_mode_transitions_reset_only_at_clock_boundary(source, target, old_clock):
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_mode_transitions_reset_only_at_clock_boundary(source, target, old_clock, gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     commands = {0: np.zeros(3), 1: np.array([0.0, 0.2, 0.0]), 2: np.array([2.0, 0.0, 0.2])}
     gait.update(commands[source], 0.0, 0.0, np.zeros(3))
     assert gait.walk_mode == source
@@ -176,7 +188,7 @@ def test_mode_transitions_reset_only_at_clock_boundary(source, target, old_clock
     else:
         expected = np.float32(old_clock) + gait.dt
         assert gait.clock == expected
-        angle = float(expected) * (2 * np.pi / 0.36)
+        angle = float(expected) * (2 * np.pi / gait_config.gait_period)
         np.testing.assert_allclose(gait.observation, [np.sin(angle), np.cos(angle)], atol=1e-6)
     for _ in range(100):
         gait.update(commands[target], 0.0, 0.0, np.zeros(3))
@@ -191,8 +203,8 @@ def test_mode_transitions_reset_only_at_clock_boundary(source, target, old_clock
 @pytest.mark.parametrize("signal", ["vy", "wz_cmd", "com_vy", "ay", "wx", "wz"])
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 @pytest.mark.parametrize("relative_value, active", [(0.99, False), (1.0, False), (1.01, True)])
-def test_trigger_thresholds_are_strict_and_symmetric(signal, sign, relative_value, active):
-    config = ZgTsGaitConfig()
+def test_trigger_thresholds_are_strict_and_symmetric(signal, sign, relative_value, active, gait_config):
+    config = gait_config
     gait = ZgGaitPhaseGenerator(config)
     cmd = np.zeros(3, dtype=np.float32)
     omega = np.zeros(3, dtype=np.float32)
@@ -213,8 +225,8 @@ def test_trigger_thresholds_are_strict_and_symmetric(signal, sign, relative_valu
         np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
 
 
-def test_reset_reading_pitch_and_inclusive_stop_boundary():
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+def test_reset_reading_pitch_and_inclusive_stop_boundary(gait_config):
+    gait = ZgGaitPhaseGenerator(gait_config)
     np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
     for pitch_rate in (-10.0, 10.0):
         gait.update(np.zeros(3), 0.0, 0.0, np.array([0.0, pitch_rate, 0.0]))
@@ -240,15 +252,15 @@ def test_reset_reading_pitch_and_inclusive_stop_boundary():
     np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
 
 
-def test_active_wrap_keeps_cosine_and_stopping_finishes_current_cycle():
-    gait = ZgGaitPhaseGenerator(replace(ZgTsGaitConfig(), gait_period=0.04))
+def test_active_wrap_keeps_cosine_and_stopping_finishes_current_cycle(gait_config):
+    gait = ZgGaitPhaseGenerator(replace(gait_config, gait_period=0.04))
     cmd = np.array([0.0, 0.2, 0.0])
     for _ in range(2):
         gait.update(cmd, 0.0, 0.0, np.zeros(3))
     assert gait.clock == 0.0
     np.testing.assert_array_equal(gait.observation, [0.0, 1.0])
 
-    gait = ZgGaitPhaseGenerator(ZgTsGaitConfig())
+    gait = ZgGaitPhaseGenerator(gait_config)
     for _ in range(3):
         gait.update(cmd, 0.0, 0.0, np.zeros(3))
     clock = gait.clock
@@ -351,7 +363,7 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
     assert len(observed) == 3
     np.testing.assert_array_equal(observed[0][53:], [0.0, 0.0])
     for obs, clock in zip(observed[1:], [0.02, 0.04], strict=True):
-        angle = 2 * np.pi * clock / 0.36
+        angle = 2 * np.pi * clock / deploy.gait.period
         np.testing.assert_allclose(obs[53:], [np.sin(angle), np.cos(angle)], atol=1.0e-6)
     for obs in observed:
         np.testing.assert_array_equal(obs[:53], np.arange(53))

@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from mujoco_sim.configs import M20FlatConfig, XgTsGaitConfig, ZgTsGaitConfig
+from mujoco_sim.configs import M20FlatConfig, XgFlatConfig, XgTsGaitConfig, ZgTsGaitConfig
 
 
 class GaitPhaseGenerator:
@@ -133,9 +133,9 @@ class XgGaitPhaseGenerator:
 
 
 class ZgGaitPhaseGenerator:
-    """Three-state ZG gait clock with additional acceleration/rate triggers."""
+    """Shared XG/ZG three-state gait clock with COM motion and rate triggers."""
 
-    def __init__(self, config: ZgTsGaitConfig):
+    def __init__(self, config: XgFlatConfig | ZgTsGaitConfig):
         self.period = np.float32(config.gait_period)
         self.dt = np.float32(config.control_decimation * config.simulation_dt)
         self.phase_scale = np.float32(2 * math.pi / config.gait_period)
