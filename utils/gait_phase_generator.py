@@ -133,9 +133,9 @@ class XgGaitPhaseGenerator:
 
 
 class ZgGaitPhaseGenerator:
-    """Shared XG/ZG three-state gait clock with COM motion and rate triggers."""
+    """Legacy XG flat three-state gait clock with acceleration and rate triggers."""
 
-    def __init__(self, config: XgFlatConfig | ZgTsGaitConfig):
+    def __init__(self, config: XgFlatConfig):
         self.period = np.float32(config.gait_period)
         self.dt = np.float32(config.control_decimation * config.simulation_dt)
         self.phase_scale = np.float32(2 * math.pi / config.gait_period)
@@ -176,6 +176,51 @@ class ZgGaitPhaseGenerator:
         if reset:
             self.clock = np.float32(0.0)
         angle = self.clock * self.phase_scale
+        self.phase_a = np.sin(angle)
+        self.phase_b = np.float32(0.0) if reset else np.cos(angle)
+        return self.observation
+
+
+class ZgTrainingGaitPhaseGenerator:
+    """Training-side ZG gait clock, using command triggers only."""
+
+    def __init__(self, config: ZgTsGaitConfig):
+        self.fixed_period = config.gait_period
+        self.period = np.float32(0.5 if self.fixed_period is None else self.fixed_period)
+        self.dt = np.float32(config.control_decimation * config.simulation_dt)
+        self.command_threshold = np.float32(config.gait_command_threshold)
+        self.turning_speed_threshold = np.float32(config.gait_turning_speed_threshold)
+        self.reset()
+
+    def reset(self) -> None:
+        self.clock = np.float32(0.0)
+        self.phase_a = np.float32(0.0)
+        self.phase_b = np.float32(0.0)
+        self.walk_mode = 0
+
+    @property
+    def observation(self) -> np.ndarray:
+        """Read phases without advancing the clock; reset phases are both zero."""
+        return np.array([self.phase_a, self.phase_b], dtype=np.float32)
+
+    def update(self, cmd: np.ndarray) -> np.ndarray:
+        """Advance once using the completed control interval's command."""
+        command = np.abs(np.asarray(cmd, dtype=np.float32))
+        turning = command[2] > self.command_threshold
+        diagonal_support = (
+            command[1] > self.command_threshold
+            or (turning and command[0] < self.turning_speed_threshold)
+        )
+        self.walk_mode = 1 if diagonal_support else (2 if turning else 0)
+        if self.fixed_period is None:
+            norm = np.clip(np.linalg.norm(command[1:3]), np.float32(0.1), np.float32(1.0))
+            period = np.float32(0.5) - (norm - np.float32(0.1)) * np.float32(0.2)
+            self.period = np.round(period / np.float32(0.02)) * np.float32(0.02)
+        reset = (self.walk_mode != 1) and (self.clock <= self.dt)
+        self.clock = np.remainder(self.clock + self.dt, self.period)
+        if reset:
+            self.clock = np.float32(0.0)
+        angle = self.clock * (np.float32(2 * math.pi) / self.period)
         self.phase_a = np.sin(angle)
         self.phase_b = np.float32(0.0) if reset else np.cos(angle)
         return self.observation

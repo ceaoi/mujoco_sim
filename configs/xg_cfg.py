@@ -9,7 +9,7 @@ class XgFlatConfig(WheelLeggedConfig):
     """XG feed-forward policy deployment on flat terrain."""
 
     policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_flat/1_exported/policy.onnx"
-    xml_path: Path = PROJECT_ROOT / "wl_loco/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
+    xml_path: Path = PROJECT_ROOT / "wl_locox/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
 
     simulation_dt: float = 0.0005
     control_decimation: int = 40
@@ -44,7 +44,7 @@ class XgFlatConfig(WheelLeggedConfig):
     cmd_range: tuple[float, ...] = (2.0, 0.5, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
     wheel_action_vel_deadzone: float = 0.0
-    wheel_stop_pid_enabled: bool = False
+    wheel_stop_pid_enabled: bool = True
     wheel_stop_pid_kp: float = 1.0
     wheel_stop_pid_ki: float = 2.0
     wheel_stop_pid_kd: float = 0.00005

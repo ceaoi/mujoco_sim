@@ -9,7 +9,7 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     """ZG recurrent student with reset-masked sine/cosine gait observations."""
 
     policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/zg_student/1_exported/policy.onnx"
-    xml_path: Path = PROJECT_ROOT / "wl_loco/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml"
+    xml_path: Path = PROJECT_ROOT / "wl_locox/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml"
     terrain_xml_path: Path | None = MUJOCO_SIM_ROOT / "assets/terrains/rough_stairs.xml"
 
     simulation_dt: float = 0.0005
@@ -52,9 +52,6 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = True
 
-    gait_period: float = 0.5
+    gait_period: float | None = None
     gait_command_threshold: float = 0.01
-    gait_lateral_velocity_threshold: float = 0.75
     gait_turning_speed_threshold: float = 2.0
-    gait_acceleration_threshold: float = 5.0
-    gait_angular_velocity_threshold: float = 2.5
