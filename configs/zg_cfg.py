@@ -52,6 +52,6 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = True
 
-    gait_period: float | None = None
+    gait_freq_range: tuple[float, float] = (1.5, 3.0)
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0

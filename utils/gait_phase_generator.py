@@ -182,11 +182,12 @@ class ZgGaitPhaseGenerator:
 
 
 class ZgTrainingGaitPhaseGenerator:
-    """Training-side ZG gait clock, using command triggers only."""
+    """Training-side ZG normalized gait clock with command-dependent frequency."""
 
     def __init__(self, config: ZgTsGaitConfig):
-        self.fixed_period = config.gait_period
-        self.period = np.float32(0.5 if self.fixed_period is None else self.fixed_period)
+        self.freq_min = np.float32(config.gait_freq_range[0])
+        self.freq_span = np.float32(config.gait_freq_range[1] - config.gait_freq_range[0])
+        self.freq = self.freq_min
         self.dt = np.float32(config.control_decimation * config.simulation_dt)
         self.command_threshold = np.float32(config.gait_command_threshold)
         self.turning_speed_threshold = np.float32(config.gait_turning_speed_threshold)
@@ -212,15 +213,14 @@ class ZgTrainingGaitPhaseGenerator:
             or (turning and command[0] < self.turning_speed_threshold)
         )
         self.walk_mode = 1 if diagonal_support else (2 if turning else 0)
-        if self.fixed_period is None:
-            norm = np.clip(np.linalg.norm(command[1:3]), np.float32(0.1), np.float32(1.0))
-            period = np.float32(0.5) - (norm - np.float32(0.1)) * np.float32(0.2)
-            self.period = np.round(period / np.float32(0.02)) * np.float32(0.02)
-        reset = (self.walk_mode != 1) and (self.clock <= self.dt)
-        self.clock = np.remainder(self.clock + self.dt, self.period)
+        # Training checks the stopping boundary using the previous frequency.
+        reset = (self.walk_mode != 1) and (self.clock <= self.dt * self.freq)
+        norm = np.minimum(np.linalg.norm(command[1:3]), np.float32(1.5))
+        self.freq = self.freq_min + self.freq_span * norm / np.float32(1.5)
+        self.clock = np.remainder(self.clock + self.dt * self.freq, np.float32(1.0))
         if reset:
             self.clock = np.float32(0.0)
-        angle = self.clock * (np.float32(2 * math.pi) / self.period)
+        angle = np.float32(2 * math.pi) * self.clock
         self.phase_a = np.sin(angle)
         self.phase_b = np.float32(0.0) if reset else np.cos(angle)
         return self.observation
