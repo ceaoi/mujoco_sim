@@ -215,8 +215,8 @@ class ZgTrainingGaitPhaseGenerator:
         self.walk_mode = 1 if diagonal_support else (2 if turning else 0)
         # Training checks the stopping boundary using the previous frequency.
         reset = (self.walk_mode != 1) and (self.clock <= self.dt * self.freq)
-        norm = np.minimum(np.linalg.norm(command[1:3]), np.float32(1.5))
-        self.freq = self.freq_min + self.freq_span * norm / np.float32(1.5)
+        norm = np.clip(np.linalg.norm(command[1:3]), np.float32(0.5), np.float32(1.0)) - np.float32(0.5)
+        self.freq = self.freq_min + self.freq_span * norm / np.float32(0.5)
         self.clock = np.remainder(self.clock + self.dt * self.freq, np.float32(1.0))
         if reset:
             self.clock = np.float32(0.0)

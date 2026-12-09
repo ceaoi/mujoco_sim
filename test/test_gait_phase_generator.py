@@ -12,7 +12,8 @@ from mujoco_sim.utils.gait_phase_generator import (
     ZgGaitPhaseGenerator,
     ZgTrainingGaitPhaseGenerator,
 )
-from wl_loco.velocity.utils.wheel_state import WheelStateComputer
+from velocity_zg.env import zgWheelStateComputer
+from velocity_zg.env_cfg import ZGRoughEnvCfg
 
 
 def make_training_gait(config):
@@ -22,13 +23,17 @@ def make_training_gait(config):
         gait_freq_range=config.gait_freq_range,
     )
     env = SimpleNamespace(cfg=cfg, step_dt=config.simulation_dt * config.control_decimation)
-    WheelStateComputer.init_buffer(env, cfg)
-    computer = object.__new__(WheelStateComputer)
+    zgWheelStateComputer.init_buffer(env, cfg)
+    computer = object.__new__(zgWheelStateComputer)
     computer.command_threshold = config.gait_command_threshold
     return computer, env
 
 
-@pytest.mark.parametrize("freq_range", [(1.5, 3.0), (2.0, 2.0), (2.75, 2.75)])
+def test_zg_default_frequency_range_matches_training_configuration():
+    assert ZgTsGaitConfig().gait_freq_range == ZGRoughEnvCfg().gait_freq_range
+
+
+@pytest.mark.parametrize("freq_range", [(1.5, 2.5), (2.0, 2.0), (2.75, 2.75)])
 def test_zg_matches_training_implementation_over_long_sequences(freq_range):
     config = ZgTsGaitConfig(gait_freq_range=freq_range)
     gait = ZgTrainingGaitPhaseGenerator(config)
@@ -44,6 +49,7 @@ def test_zg_matches_training_implementation_over_long_sequences(freq_range):
         ((-2.1, 0.0, -0.3), 100),
         ((3.0, 0.2, 0.3), 100),
         ((0.0, 0.3, 0.4), 100),
+        ((0.0, 0.45, 0.6), 100),
         ((0.0, -0.6, -0.8), 100),
         ((0.0, 0.15, 0.0), 100),
         ((0.0, 0.25, 0.0), 100),
@@ -141,19 +147,31 @@ def test_zg_mode_transitions_reset_only_at_clock_boundary(source, target, old_cl
     "norm, freq",
     [
         (0.0, 1.5),
-        (0.1, 1.6),
-        (0.2, 1.7),
-        (0.5, 2.0),
+        (0.1, 1.5),
+        (0.2, 1.5),
+        (0.499, 1.5),
+        (0.5, 1.5),
+        (0.501, 1.502),
+        (0.75, 2.0),
+        (0.999, 2.498),
         (1.0, 2.5),
-        (1.499, 2.999),
-        (1.5, 3.0),
-        (1.501, 3.0),
-        (2.0, 3.0),
+        (1.001, 2.5),
+        (1.5, 2.5),
+        (2.0, 2.5),
     ],
 )
 def test_zg_dynamic_frequency_mapping(norm, freq):
     gait = ZgTrainingGaitPhaseGenerator(ZgTsGaitConfig())
     gait.update(np.array([0.0, norm, 0.0]))
+    assert gait.freq == pytest.approx(freq)
+
+
+@pytest.mark.parametrize("forward", [-7.0, 0.0, 7.0])
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+@pytest.mark.parametrize("lateral, yaw, freq", [(0.3, 0.4, 1.5), (0.45, 0.6, 2.0), (0.6, 0.8, 2.5)])
+def test_zg_frequency_uses_combined_lateral_yaw_norm_only(forward, sign, lateral, yaw, freq):
+    gait = ZgTrainingGaitPhaseGenerator(ZgTsGaitConfig())
+    gait.update(np.array([forward, sign * lateral, -sign * yaw]))
     assert gait.freq == pytest.approx(freq)
 
 
@@ -163,8 +181,8 @@ def test_zg_dynamic_frequency_uses_lateral_yaw_norm_and_preserves_normalized_clo
     computer, env = make_training_gait(config)
     gait.clock = np.float32(0.95)
     gait.update(np.array([7.0, 0.3, 0.4, 99.0]))
-    assert gait.freq == pytest.approx(2.0)
-    assert gait.clock == pytest.approx(0.99)
+    assert gait.freq == pytest.approx(1.5)
+    assert gait.clock == pytest.approx(0.98)
     previous_clock = gait.clock
     gait.update(np.array([-70.0, -0.6, -0.8, -99.0]))
     assert gait.freq == pytest.approx(2.5)
@@ -182,7 +200,7 @@ def test_zg_dynamic_frequency_uses_lateral_yaw_norm_and_preserves_normalized_clo
     assert gait.freq == pytest.approx(1.5)
 
 
-@pytest.mark.parametrize("old_freq, yaw, stopped", [(3.0, 0.0, True), (1.5, 1.5, False)])
+@pytest.mark.parametrize("old_freq, yaw, stopped", [(2.5, 0.0, True), (1.5, 1.0, False)])
 def test_zg_stopping_boundary_uses_previous_frequency(old_freq, yaw, stopped):
     config = ZgTsGaitConfig()
     gait = ZgTrainingGaitPhaseGenerator(config)

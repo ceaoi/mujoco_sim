@@ -41,7 +41,7 @@ def test_config_and_real_model_joint_mapping():
     assert not config.wheel_stop_pid_enabled
     assert (config.wheel_stop_pid_kp, config.wheel_stop_pid_ki, config.wheel_stop_pid_kd) == (1.0, 2.0, 0.00005)
     assert config.wheel_stop_pid_output_limit == 20.0
-    assert config.gait_freq_range == (1.5, 3.0)
+    assert config.gait_freq_range == (1.5, 2.5)
     assert config.gait_command_threshold == 0.01
     assert config.gait_turning_speed_threshold == 2.0
     with pytest.raises(FrozenInstanceError):
@@ -98,13 +98,13 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
         deploy.step()
     assert len(observed) == 3
     np.testing.assert_array_equal(observed[0][53:], [0.0, 0.0])
-    for obs, clock in zip(observed[1:], [0.034, 0.068], strict=True):
+    for obs, clock in zip(observed[1:], [0.03, 0.06], strict=True):
         angle = 2 * np.pi * clock
         np.testing.assert_allclose(obs[53:], [np.sin(angle), np.cos(angle)], atol=1.0e-6)
     for obs in observed:
         np.testing.assert_array_equal(obs[:53], np.arange(53))
     assert deploy.gait.walk_mode == 1  # The newest zero command has not completed an interval yet.
-    assert deploy.gait.freq == pytest.approx(1.7)
+    assert deploy.gait.freq == pytest.approx(1.5)
     assert len(updates) == 2
     for cmd in updates:
         np.testing.assert_array_equal(cmd, np.array([0.0, 0.2, 0.0], dtype=np.float32))
@@ -114,7 +114,7 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
     assert deploy.gait.clock == clock
     for _ in range(40):
         deploy.step()
-    assert deploy.gait.clock == pytest.approx(0.098)
+    assert deploy.gait.clock == pytest.approx(0.09)
     assert deploy.gait.walk_mode == 0
     assert deploy.gait.freq == pytest.approx(1.5)
     assert len(updates) == 3
