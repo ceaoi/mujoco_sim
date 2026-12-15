@@ -1,5 +1,5 @@
 import time
-from typing import Dict, Union, Optional
+from contextlib import suppress
 
 import pygame
 
@@ -13,7 +13,7 @@ class Gamepad:
 
     state keys:
         leftJS_x, leftJS_y, rightJS_x, rightJS_y, L2, R2
-        A, B, X, Y, L1, R1
+        A, B, X, Y, L1, R1, DPadLeft, DPadRight (hat 0)
 
     Notes:
     - Different controllers/platforms may expose different axis/button indices.
@@ -24,8 +24,8 @@ class Gamepad:
         self,
         joystick_index: int = 0,
         deadzone: float = 0.05,
-        axis_map: Optional[Dict[str, int]] = None,
-        button_map: Optional[Dict[str, int]] = None,
+        axis_map: dict[str, int] | None = None,
+        button_map: dict[str, int] | None = None,
     ):
         self.joystick_index = joystick_index
         self.deadzone = deadzone
@@ -59,7 +59,7 @@ class Gamepad:
         self._pygame_inited = False
 
     @staticmethod
-    def _make_default_state() -> Dict[str, Union[float, bool]]:
+    def _make_default_state() -> dict[str, float | bool]:
         return {
             "leftJS_x": 0.0,
             "leftJS_y": 0.0,
@@ -73,6 +73,8 @@ class Gamepad:
             "Y": False,
             "L1": False,
             "R1": False,
+            "DPadLeft": False,
+            "DPadRight": False,
         }
 
     def _ensure_pygame(self):
@@ -99,6 +101,8 @@ class Gamepad:
             js.init()
             self.joystick = js
             self.connected = True
+            if js.get_numhats() == 0:
+                print("[pygame_gamepad] No hat 0: DPadLeft/DPadRight are unsupported.")
             print(
                 f"[pygame_gamepad] Connected: index={self.joystick_index}, "
                 f"name={js.get_name()}"
@@ -112,10 +116,8 @@ class Gamepad:
 
     def close(self):
         if self.joystick is not None:
-            try:
+            with suppress(Exception):
                 self.joystick.quit()
-            except Exception:
-                pass
         self.joystick = None
         self.connected = False
 
@@ -143,6 +145,7 @@ class Gamepad:
         try:
             self._update_axes()
             self._update_buttons()
+            self._update_hat()
         except pygame.error as e:
             print(f"[pygame_gamepad] read failed: {e}")
             self.close()
@@ -192,6 +195,11 @@ class Gamepad:
         for name, idx in self.button_map.items():
             self.state[name] = self._safe_get_button(idx)
 
+    def _update_hat(self):
+        horizontal = self.joystick.get_hat(0)[0] if self.joystick.get_numhats() else 0
+        self.state["DPadLeft"] = horizontal < 0
+        self.state["DPadRight"] = horizontal > 0
+
     def is_button_pressed(self, name: str) -> bool:
         return bool(self.state.get(name, False))
 
@@ -225,7 +233,7 @@ class Gamepad:
             self.get_axis("rightJS_x"),
         ]
 
-    def get_state(self) -> Dict[str, Union[float, bool]]:
+    def get_state(self) -> dict[str, float | bool]:
         return dict(self.state)
 
     def print_mapping_info(self):

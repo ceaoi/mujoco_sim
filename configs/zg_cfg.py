@@ -43,7 +43,7 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     cmd_init: tuple[float, ...] = (0.0, 0.0, 0.0)
     cmd_range: tuple[float, ...] = (7.5, 1.0, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
-    max_command_rate: tuple[float, ...] = (10.0, 10.0, 10.0)
+    max_command_rate: tuple[float, ...] = (10.0, 4.0, 4.0)
     wheel_action_vel_deadzone: float = 0.0
     wheel_stop_pid_enabled: bool = False
     wheel_stop_pid_kp: float = 1.0
@@ -52,6 +52,18 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = True
 
-    gait_freq_range: tuple[float, float] = (1.5, 2.5)
+    gait_freq_range: tuple[float, float] = (1.5, 2.0)
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZgFallRecConfig(ZgTsGaitConfig):
+    """50-D recurrent ZG fall recovery with passive, randomized resets."""
+
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/zg_fall_rec_s/1_exported/policy.onnx"
+    terrain_xml_path: Path | None = None
+    num_obs: int = 50
+    num_obs_hist: int = 1
+    wheel_action_vel_deadzone: float = 0.01
+    wheel_stop_pid_enabled: bool = False

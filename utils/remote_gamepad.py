@@ -13,8 +13,7 @@ from typing import Any
 
 from mujoco_sim.utils.gamepad_pygame import Gamepad
 
-
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5555
 DEFAULT_SEND_HZ = 50.0
@@ -24,7 +23,7 @@ RECV_CHUNK_BYTES = 4096
 
 AXIS_KEYS = ("leftJS_x", "leftJS_y", "rightJS_x", "rightJS_y")
 TRIGGER_KEYS = ("L2", "R2")
-BUTTON_KEYS = ("A", "B", "X", "Y", "L1", "R1")
+BUTTON_KEYS = ("A", "B", "X", "Y", "L1", "R1", "DPadLeft", "DPadRight")
 STATE_KEYS = AXIS_KEYS + TRIGGER_KEYS + BUTTON_KEYS
 
 

@@ -2,7 +2,7 @@ from .base_cfg import MUJOCO_SIM_ROOT, PROJECT_ROOT, MujocoSimConfig, WheelLegge
 from .m20_cfg import M20FlatConfig, M20RoughConfig
 from .remote_file_sync_cfg import RemoteFileSyncConfig
 from .wh044x_cfg import Wh044xConfig
-from .xg_cfg import XgFlatConfig, XgTsConfig, XgTsGaitConfig
+from .xg_cfg import XgFallRecConfig, XgFlatConfig, XgTsConfig, XgTsGaitConfig
 from .zb02w_cfg import (
     Zb02wDepthConfig,
     Zb02wFlatConfig,
@@ -12,7 +12,7 @@ from .zb02w_cfg import (
     Zb02wUprightConfig,
     Zb02wUprightTsConfig,
 )
-from .zg_cfg import ZgTsGaitConfig
+from .zg_cfg import ZgFallRecConfig, ZgTsGaitConfig
 
 __all__ = [
     "MUJOCO_SIM_ROOT",
@@ -23,9 +23,11 @@ __all__ = [
     "M20RoughConfig",
     "RemoteFileSyncConfig",
     "XgFlatConfig",
+    "XgFallRecConfig",
     "XgTsConfig",
     "XgTsGaitConfig",
     "ZgTsGaitConfig",
+    "ZgFallRecConfig",
     "Zb02wFlatConfig",
     "Zb02wGyrateConfig",
     "Zb02wUprightConfig",

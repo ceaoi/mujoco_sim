@@ -82,3 +82,15 @@ class XgTsGaitConfig(XgTsConfig):
     gait_command_threshold: float = 0.01
     gait_acceleration_threshold: float = 5.0
     gait_angular_velocity_threshold: float = 0.5
+
+
+@dataclass(frozen=True, kw_only=True)
+class XgFallRecConfig(XgTsConfig):
+    """50-D recurrent fall-recovery student with passive, randomized resets."""
+
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_fall_rec_s/1_exported/policy.onnx"
+    terrain_xml_path: Path | None = None
+    num_obs: int = 50
+    num_obs_hist: int = 1
+    wheel_action_vel_deadzone: float = 0.01
+    wheel_stop_pid_enabled: bool = False

@@ -43,6 +43,7 @@ def test_protocol_round_trip_preserves_complete_state():
         A=True,
         Y=True,
         R1=True,
+        DPadLeft=True,
     )
 
     sequence, actual = decode_gamepad_message(
@@ -170,9 +171,12 @@ def test_remote_sender_delivers_state_to_virtual_gamepad():
     assert virtual.connect()
     sender = RemoteGamepadSender(virtual.host, virtual.port, retry_interval=0.0)
     try:
-        assert sender.send_state(_state(B=True, leftJS_y=-0.5))
+        assert sender.send_state(_state(B=True, leftJS_y=-0.5, DPadRight=True))
         _poll_until(virtual, lambda: virtual.is_button_pressed("B"))
         assert virtual.get_cmd()[0] == -0.5
+        assert virtual.is_button_rising_edge("DPadRight")
+        assert virtual.poll()
+        assert not virtual.is_button_rising_edge("DPadRight")
     finally:
         sender.close()
         virtual.close()

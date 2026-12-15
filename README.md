@@ -18,6 +18,8 @@
 | `zb02w_depth` | ZB02W / 台阶地形 | `Zb02wDepthConfig` | TS 控制逻辑；固定式 64×36 深度相机和 Matplotlib 预览 |
 | `xg_ts` | XG / 台阶地形 | `XgTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
 | `xg_ts_gait` | XG / 台阶地形 | `XgTsGaitConfig` | 55 维 student RNN；53 维本体观测 + 2 维 gait phase |
+| `xg_fall_rec` | XG / 四类跌倒恢复地形 | `XgFallRecConfig` | 50 维 LSTM student；Y 激活，reset 后零力矩自由下落 |
+| `zg_fall_rec` | ZG / 四类跌倒恢复地形 | `ZgFallRecConfig` | 50 维 LSTM student；ZG PD 与力矩上限，Y 激活 |
 | `zg_ts_gait` | ZG / 台阶地形 | `ZgTsGaitConfig` | 55 维 student RNN；gait 重置时 sin/cos 均为零 |
 | `wh044x` | WH044X / 平地 | `Wh044xConfig` | C++ `chassis` 运动学解算；直接写入转向和轮速 actuator control |
 
@@ -42,7 +44,7 @@ projLab/
 - M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
 - WH044X 还要求 `Wh044xConfig` 中的 `xml_path` 和 `chassis_build_dir` 指向有效资源。
 
-如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait` 和 `zg_ts_gait` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
+如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait`、`zg_ts_gait`、`xg_fall_rec` 和 `zg_fall_rec` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
 
 ## 安装
 
@@ -80,15 +82,69 @@ python mujoco_sim/run_script.py --filename=zb02w_depth
 # XG
 python mujoco_sim/run_script.py --filename=xg_ts
 conda run -n xg_lab python mujoco_sim/run_script.py --filename=xg_ts_gait
+uv run python mujoco_sim/run_script.py --filename=xg_fall_rec
 
 # ZG
 uv run python mujoco_sim/run_script.py --filename=zg_ts_gait
+uv run python mujoco_sim/run_script.py --filename=zg_fall_rec
 
 # WH044X（需要外部模型和 chassis 扩展）
 python mujoco_sim/run_script.py --filename=wh044x
 ```
 
 `--filename` 可以省略 `.py`。入口只会从 `mujoco_sim/scripts/` 中查找脚本，不接受任意文件路径。
+
+### XG / ZG 跌倒恢复学生
+
+从工作区根目录运行：
+
+```bash
+uv run python mujoco_sim/run_script.py --filename=xg_fall_rec
+uv run python mujoco_sim/run_script.py --filename=zg_fall_rec
+```
+
+`XgFallRecConfig` 默认读取 `logs/rsl_rl/xg_fall_rec_s/1_exported/policy.onnx`，以及
+`wl_locox/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml`。ONNX 输入为 `policy_obs: [1, 50]`、
+`h_in/c_in: [3, 1, 256]`，输出为 `actions: [1, 16]` 和下一步循环状态。50 维观测依次为角速度、
+投影重力、12 个腿关节相对角度、12 个腿关节速度、4 个轮速度、上一帧 16 维原始动作；不含 command。
+策略周期为 20 ms，腿位置 PD / 轮速度 PD 输出分别限制为 ±65 / ±25 N·m，关闭额外轮子静止 PID。
+
+ZG 使用 `uv run python mujoco_sim/run_script.py --filename=zg_fall_rec`，配置类为 `ZgFallRecConfig`。
+默认加载 `logs/rsl_rl/zg_fall_rec_s/1_exported/policy.onnx` 和
+`wl_locox/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml`，复用以下地形和交互流程。
+ZG 腿位置 PD 为 `Kp=160, Kd=3`，轮速度 PD 为 `Kp=0, Kd=0.5`；力矩分别限制为
+±185 / ±25 N·m。仿真步长为 0.0005 s，40 步执行一次策略，保持 20 ms 控制周期。
+ONNX 输入输出与上面的 50 维接口相同，不接收 enable；停用期间跳过推理、保持零力矩和零 LSTM 状态。
+ZG 沿用现有 ZG 关节映射和默认关节角，腿位置／轮速度动作缩放分别为 0.5 / 20.0。
+两种入口均将腿位置目标裁剪至 ±10 rad、轮速度目标裁剪至 ±200 rad/s，
+再对轮速度应用 0.01 rad/s 的连续死区；不生成 command 或 gait 观测，停车 PID 关闭。
+
+| 操作 | 行为 |
+|---|---|
+| Y 上升沿 | 激活恢复策略；再次按 Y 保持激活 |
+| L2 上升沿 | 在选中地形重新随机出生，关闭策略 |
+| 十字键左 / 右上升沿 | 循环切换平地 → 楼梯 → box → 斜坡，立即重新出生并关闭策略 |
+| R2 / A | 保留相机跟随切换 / 发射弹丸 |
+| 摇杆 | 不产生运动指令 |
+
+启动时选中平地并随机出生。每次出生随机采样区域内 x/y（保留 1 m 边缘余量）、完整范围的 roll/pitch/yaw，
+以及默认腿角度 ±2.5 rad 的偏移（裁剪到 MJCF 限位）；轮角度和所有初始速度为零。
+根据随机姿态下碰撞几何的保守包围范围，把机器人最低处放在覆盖范围内最高地形表面上方至少 0.1 m，随后自由下落。
+reset 清空观测、动作和 LSTM 状态。策略关闭期间跳过 ONNX 推理，全部 actuator 持续零力矩。
+reset 或地形切换优先于同帧 Y；必须松开并重新按 Y 才能激活。
+
+四块固定的 8×8 m 地形按 10 m 间距排列为 2×2：平地中心 `(0, 0)`，楼梯 `(10, 0)`，
+box `(10, 10)`，斜坡 `(0, 10)`。统一采用参考地形难度 0.5：正楼梯高 0.15 m、宽 0.24 m，
+中央平台约 3 m；box 网格宽 0.45 m、高度范围 ±0.175 m、中央 2 m 平台，地形随机种子固定为 42；
+正金字塔坡使用原生 MuJoCo heightfield，坡度参数 0.275、中央平台 2 m、边框 0.25 m、
+水平采样 0.1 m、垂直量化 0.005 m。场景在临时目录合并，mesh 路径转为绝对路径，
+不修改机器人或原始地形 XML；原无限地面替换为 z=-1 m 的外围接地面，保留 box 负高度表面。
+reset 不重新生成地形，也不切换难度。
+
+原生 HUD、远程查看器和遥测显示选中地形、机器人 base 实时所在区域（区域外为 `outside`）及策略激活状态。
+远程模式通过 `XgFallRecConfig(remote_enabled=True)` 或 `ZgFallRecConfig(remote_enabled=True)` 使用现有 SSH / Web 查看流程。
+手柄十字键读取 pygame hat 0，无 hat 的设备会明确提示不支持。
+远程手柄协议已升级到 **v2**，完整状态新增 `DPadLeft/DPadRight`；客户端与服务端必须一起更新，旧协议会被拒绝。
 
 ### ZG 两维 gait phase 学生
 
@@ -256,7 +312,7 @@ python mujoco_sim/remote_client.py \
 
 远端通过 `run_script.py` 启动时，如果进程没有 `DISPLAY` 且未显式设置 `MUJOCO_GL`，入口会在导入 MuJoCo 前自动选择 `MUJOCO_GL=egl`。因此 `zb02w_depth` 的离屏深度渲染无需再在命令前手动添加该环境变量；已有的显式 `MUJOCO_GL` 设置不会被覆盖。
 
-发送内容是完整手柄状态，不仅包含三维速度指令，还包含 L2/R2、A/B/X/Y、L1/R1，因此重置、相机跟随、弹丸、gyrate mode 和 WH044X chassis mode 均可远程操作。Web 场景以 30 Hz 更新，并提供相机、显示图层、接触和几何选项，但不从浏览器暂停、单步或重置仿真。手柄 TCP 断开时远端会保持最后收到的状态并等待客户端重连，不会自动归零；运动中的机器人可能因此继续运动。
+发送内容是完整手柄状态，不仅包含三维速度指令，还包含 L2/R2、A/B/X/Y、L1/R1、DPadLeft/DPadRight（协议 v2），因此重置、相机跟随、弹丸、地形切换、gyrate mode 和 WH044X chassis mode 均可远程操作。客户端与服务端需一起更新。Web 场景以 30 Hz 更新，并提供相机、显示图层、接触和几何选项，但不从浏览器暂停、单步或重置仿真。手柄 TCP 断开时远端会保持最后收到的状态并等待客户端重连，不会自动归零；运动中的机器人可能因此继续运动。
 
 Viser 在端口被占用时会尝试其他端口，但远程模式要求实际端口必须与 `remote_viewer_port` 一致，否则会停止 Web 服务并报错，避免与固定 SSH 隧道失配。
 
