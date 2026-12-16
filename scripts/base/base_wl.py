@@ -167,7 +167,7 @@ class MujocoDeployWl(MujocoDeploy):
         self.targ_dof_pos = (
             self.action[:self.num_actions_pos] * self.action_scale_pos + self.default_angles
         )
-        self.targ_dof_vel = self.action[self.num_actions_pos:] * self.action_scale_vel
+        # self.targ_dof_vel = self.action[self.num_actions_pos:] * self.action_scale_vel
         # self.targ_dof_vel = np.sign(self.targ_dof_vel) * np.maximum(
         #     np.abs(self.targ_dof_vel) - self.wheel_action_vel_deadzone,
         #     0.0,
@@ -193,13 +193,16 @@ class MujocoDeployWl(MujocoDeploy):
                     self.wheel_stop_pid_output_limit,
                 )
             )
-            self.targ_dof_vel += pid_output
+            # self.targ_dof_vel += pid_output
+            self.action[self.num_actions_pos:] += pid_output # 修正后的 action 会回传到 policy
             self.wheel_stop_pid_active = True
             # print(f"pid_output: {pid_output}")
         else:
             self.wheel_stop_pid_integral[:] = 0.0
             self.wheel_stop_pid_previous_error[:] = 0.0
             self.wheel_stop_pid_active = False
+        self.targ_dof_vel = self.action[self.num_actions_pos:] * self.action_scale_vel
+        self.send_plotjuggler_data("actions_repaired", self.action)
 
     def _build_policy_inputs(self, policy_obs):
         inputs = {
