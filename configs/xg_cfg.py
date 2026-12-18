@@ -44,18 +44,16 @@ class XgFlatConfig(WheelLeggedConfig):
     cmd_range: tuple[float, ...] = (2.0, 0.5, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
     wheel_action_vel_deadzone: float = 0.0
-    wheel_stop_pid_enabled: bool = True
+    wheel_stop_pid_enabled: bool = False
     wheel_stop_pid_kp: float = 1.0
     wheel_stop_pid_ki: float = 2.0
     wheel_stop_pid_kd: float = 0.00005
     wheel_stop_pid_output_limit: float = 20.0
     is_rnn: bool = False
 
-    gait_period: float = 0.4
+    gait_freq_range: tuple[float, float] = (2.5, 2.5)
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0
-    gait_acceleration_threshold: float = 5.0
-    gait_angular_velocity_threshold: float = 2.5
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,10 +76,7 @@ class XgTsGaitConfig(XgTsConfig):
     """XG student with two gait phases appended to its 53-D policy observations."""
 
     num_obs: int = 55
-    gait_period: float = 0.32
-    gait_command_threshold: float = 0.01
-    gait_acceleration_threshold: float = 5.0
-    gait_angular_velocity_threshold: float = 0.5
+    gait_freq_range: tuple[float, float] = (3.125, 3.125)
 
 
 @dataclass(frozen=True, kw_only=True)

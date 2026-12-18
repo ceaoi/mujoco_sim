@@ -17,7 +17,7 @@ from mujoco_sim.configs import (
 )
 from mujoco_sim.scripts.xg_flat import XgFlatDeploy
 from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
-from mujoco_sim.utils.gait_phase_generator import ZgGaitPhaseGenerator
+from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 
 class ScriptedGamepad:
@@ -71,19 +71,16 @@ def test_xg_flat_config_matches_feed_forward_training_interface():
         PROJECT_ROOT / "logs/rsl_rl/xg_flat/1_exported/policy.onnx"
     )
     assert config.xml_path == (
-        PROJECT_ROOT / "wl_loco/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
+        PROJECT_ROOT / "wl_locox/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
     )
     assert config.terrain_xml_path is None
     assert config.num_obs == 55
     assert config.num_actions == 16
     assert config.num_actions_pos == 12
     assert not config.is_rnn
-    assert config.gait_period == 0.32
+    assert config.gait_freq_range == (2.5, 2.5)
     assert config.gait_command_threshold == 0.01
-    assert config.gait_lateral_velocity_threshold == 0.75
     assert config.gait_turning_speed_threshold == 2.0
-    assert config.gait_acceleration_threshold == 5.0
-    assert config.gait_angular_velocity_threshold == 2.5
 
 
 def test_xg_flat_preserves_xg_joint_and_control_configuration():
@@ -120,7 +117,7 @@ def test_xg_flat_preserves_xg_joint_and_control_configuration():
     gait_student = XgTsGaitConfig()
     assert gait_student.num_obs == 55 and gait_student.is_rnn
     assert gait_student.default_angles_leg == student.default_angles_leg
-    assert gait_student.gait_angular_velocity_threshold == 0.5
+    assert gait_student.gait_freq_range == (3.125, 3.125)
 
 
 def test_xg_flat_onnx_is_single_input_feed_forward_policy():
@@ -181,7 +178,7 @@ def test_observation_order_scaling_and_repeated_reads(deploy):
     deploy.data.qvel[6:][deploy.wheel_joint_idx] = [10.0, 20.0, -30.0, -40.0]
     deploy.action[:] = np.arange(16) * 0.1
     deploy.cmd[:] = [0.3, -0.2, 0.4]
-    deploy.gait.update(deploy.cmd, 0.0, 0.0, np.zeros(3))
+    deploy.gait.update(deploy.cmd)
     clock = deploy.gait.clock
     expected = np.concatenate((
         np.array([0.4, -0.6, 0.8]) * 0.5,
@@ -203,14 +200,13 @@ def test_observation_order_scaling_and_repeated_reads(deploy):
 
 
 def test_gait_updates_once_per_completed_interval_with_previous_command(deploy, monkeypatch):
-    deploy._base_gait_state = lambda: (0.0, 0.0, np.zeros(3))
     observed = []
     commands_used = []
     update = deploy.gait.update
 
-    def tracked_update(cmd, *state):
+    def tracked_update(cmd):
         commands_used.append(cmd.copy())
-        return update(cmd, *state)
+        return update(cmd)
 
     def parent_step(self):
         if self.counter % self.control_decimation == 0:
@@ -225,8 +221,8 @@ def test_gait_updates_once_per_completed_interval_with_previous_command(deploy, 
         deploy.step()
     assert len(observed) == 3
     np.testing.assert_array_equal(observed[0], [0.0, 0.0])
-    for phase, clock in zip(observed[1:], [0.02, 0.04], strict=True):
-        angle = 2 * np.pi * clock / deploy.config.gait_period
+    for phase, clock in zip(observed[1:], [0.05, 0.10], strict=True):
+        angle = 2 * np.pi * clock
         np.testing.assert_allclose(phase, [np.sin(angle), np.cos(angle)], atol=1e-6)
     np.testing.assert_array_equal(commands_used, [[0.0, np.float32(0.2), 0.0]] * 2)
     assert deploy.gait.walk_mode == 1
@@ -235,52 +231,11 @@ def test_gait_updates_once_per_completed_interval_with_previous_command(deploy, 
     assert len(commands_used) == 3
     np.testing.assert_array_equal(commands_used[-1], np.zeros(3))
     assert deploy.gait.walk_mode == 0
-    assert deploy.gait.clock == np.float32(0.06)
-
-
-@pytest.mark.parametrize("yaw", [0.0, 0.7, np.pi / 2])
-@pytest.mark.parametrize("omega", [(0.0, 0.0, 0.0), (0.2, -0.3, 0.7)])
-def test_com_measurement_includes_rotation_and_com_offset(yaw, omega):
-    deploy = object.__new__(XgFlatDeploy)
-    deploy.robot = mujoco.MjModel.from_xml_string(
-        '<mujoco><worldbody><body><freejoint/>'
-        '<inertial pos="0.1 0.2 0.3" mass="1" diaginertia="1 1 1"/>'
-        '</body></worldbody></mujoco>'
-    )
-    deploy.data = mujoco.MjData(deploy.robot)
-    deploy._base_body_id = 1
-    deploy._base_dof_adr = 0
-    deploy._base_com_jacobian = np.zeros((3, deploy.robot.nv))
-    deploy._base_com_jacobian_dot = np.zeros_like(deploy._base_com_jacobian)
-    deploy.data.qpos[3:7] = [np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)]
-    world_velocity = np.array([1.0, -2.0, 0.4])
-    world_acceleration = np.array([2.0, -1.0, 0.3])
-    angular_acceleration = np.array([-0.5, 0.8, 1.2])
-    deploy.data.qvel[:3] = world_velocity
-    deploy.data.qvel[3:6] = omega
-    mujoco.mj_forward(deploy.robot, deploy.data)
-    deploy.data.qacc[:3] = world_acceleration
-    deploy.data.qacc[3:6] = angular_acceleration
-    rotation = np.array([
-        [np.cos(yaw), -np.sin(yaw), 0.0],
-        [np.sin(yaw), np.cos(yaw), 0.0],
-        [0.0, 0.0, 1.0],
-    ])
-    offset = np.array([0.1, 0.2, 0.3])
-    expected_velocity = rotation.T @ world_velocity + np.cross(omega, offset)
-    expected_acceleration = (
-        rotation.T @ world_acceleration
-        + np.cross(angular_acceleration, offset)
-        + np.cross(omega, np.cross(omega, offset))
-    )
-    vy, ay, measured_omega = deploy._base_gait_state()
-    assert vy == pytest.approx(expected_velocity[1], abs=1e-12)
-    assert ay == pytest.approx(expected_acceleration[1], abs=1e-12)
-    np.testing.assert_array_equal(measured_omega, omega)
+    assert deploy.gait.clock == pytest.approx(0.15)
 
 
 def test_real_flat_policy_runs_500_control_intervals_headless(deploy):
-    assert isinstance(deploy.gait, ZgGaitPhaseGenerator)
+    assert isinstance(deploy.gait, CommandGaitPhaseGenerator)
     commands = [
         (0.0, 0.0, 0.0),
         (0.2, 0.0, 0.0),

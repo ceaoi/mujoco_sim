@@ -14,7 +14,7 @@ from mujoco_sim.configs import (
 )
 from mujoco_sim.scripts.xg_ts import XgTsDeploy
 from mujoco_sim.scripts.zg_ts_gait import ZgTsGaitDeploy
-from mujoco_sim.utils.gait_phase_generator import ZgTrainingGaitPhaseGenerator
+from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 
 def test_config_and_real_model_joint_mapping():
@@ -70,7 +70,7 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
     deploy.control_decimation = 40
     deploy.cmd = np.zeros(3, dtype=np.float32)
     deploy.obs = np.zeros(55, dtype=np.float32)
-    deploy.gait = ZgTrainingGaitPhaseGenerator(ZgTsGaitConfig())
+    deploy.gait = CommandGaitPhaseGenerator(ZgTsGaitConfig(gait_freq_range=(1.5, 2.5)))
     deploy.send_plotjuggler_data = lambda *args: None
     observed = []
     updates = []
@@ -144,7 +144,7 @@ def test_real_zg_policy_runs_500_control_intervals_headless(monkeypatch):
 
     monkeypatch.setattr(ZgTsGaitDeploy, "_init_gamepad", no_hardware_gamepad)
     deploy = ZgTsGaitDeploy(ZgTsGaitConfig(plotjuggler_enabled=False))
-    assert isinstance(deploy.gait, ZgTrainingGaitPhaseGenerator)
+    assert isinstance(deploy.gait, CommandGaitPhaseGenerator)
     assert not Path(deploy._scene_directory.name).exists()
     assert [(item.name, item.shape) for item in deploy.policy.get_inputs()] == [
         ("policy_obs", [1, 55]),
