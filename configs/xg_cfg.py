@@ -5,10 +5,11 @@ from .base_cfg import MUJOCO_SIM_ROOT, PROJECT_ROOT, WheelLeggedConfig
 
 
 @dataclass(frozen=True, kw_only=True)
-class XgFlatConfig(WheelLeggedConfig):
-    """XG feed-forward policy deployment on flat terrain."""
+class XgTsGaitConfig(WheelLeggedConfig):
+    """XG recurrent student with 53 policy observations and two gait phases."""
 
-    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_flat/1_exported/policy.onnx"
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_student/1_exported/policy.onnx"
+    terrain_xml_path: Path | None = MUJOCO_SIM_ROOT / "assets/terrains/rough_stairs.xml"
     xml_path: Path = PROJECT_ROOT / "wl_locox/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml"
 
     simulation_dt: float = 0.0005
@@ -26,7 +27,7 @@ class XgFlatConfig(WheelLeggedConfig):
     kpsVel: tuple[float, ...] = (0.0,) * 4
     kdsVel: tuple[float, ...] = (0.2,) * 4
     default_angles_leg: tuple[float, ...] = (
-        0.0, 0.0, 0.0, 0.0,
+        -0.05, 0.05, -0.05, 0.05,
         0.4, 0.4, -0.4, -0.4,
         -0.8, -0.8, 0.8, 0.8,
     )
@@ -41,7 +42,7 @@ class XgFlatConfig(WheelLeggedConfig):
     num_obs_hist: int = 10
 
     cmd_init: tuple[float, ...] = (0.0, 0.0, 0.0)
-    cmd_range: tuple[float, ...] = (2.0, 0.5, 1.5)
+    cmd_range: tuple[float, ...] = (4.0, 0.8, 1.5)
     cmd_deadzone: tuple[float, ...] = (0.0001, 0.01, 0.01)
     wheel_action_vel_deadzone: float = 0.0
     wheel_stop_pid_enabled: bool = False
@@ -49,38 +50,30 @@ class XgFlatConfig(WheelLeggedConfig):
     wheel_stop_pid_ki: float = 2.0
     wheel_stop_pid_kd: float = 0.00005
     wheel_stop_pid_output_limit: float = 20.0
-    is_rnn: bool = False
+    is_rnn: bool = True
 
-    gait_freq_range: tuple[float, float] = (2.5, 2.5)
+    gait_freq_range: tuple[float, float] = (3.125, 3.125)
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0
 
 
 @dataclass(frozen=True, kw_only=True)
-class XgTsConfig(XgFlatConfig):
-    """XG recurrent student deployment on rough terrain."""
+class XgFlatConfig(XgTsGaitConfig):
+    """XG feed-forward policy deployment on flat terrain."""
 
-    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_student/1_exported/policy.onnx"
-    terrain_xml_path: Path | None = MUJOCO_SIM_ROOT / "assets/terrains/rough_stairs.xml"
-    num_obs: int = 53
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_flat/1_exported/policy.onnx"
+    terrain_xml_path: Path | None = None
     default_angles_leg: tuple[float, ...] = (
-        -0.05, 0.05, -0.05, 0.05,
+        0.0, 0.0, 0.0, 0.0,
         0.4, 0.4, -0.4, -0.4,
         -0.8, -0.8, 0.8, 0.8,
     )
-    is_rnn: bool = True
+    is_rnn: bool = False
+    gait_freq_range: tuple[float, float] = (2.5, 2.5)
 
 
 @dataclass(frozen=True, kw_only=True)
-class XgTsGaitConfig(XgTsConfig):
-    """XG student with two gait phases appended to its 53-D policy observations."""
-
-    num_obs: int = 55
-    gait_freq_range: tuple[float, float] = (3.125, 3.125)
-
-
-@dataclass(frozen=True, kw_only=True)
-class XgFallRecConfig(XgTsConfig):
+class XgFallRecConfig(XgTsGaitConfig):
     """50-D recurrent fall-recovery student with passive, randomized resets."""
 
     policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/xg_fall_rec_s/1_exported/policy.onnx"

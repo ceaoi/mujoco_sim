@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,9 +6,9 @@ import numpy as np
 import pytest
 
 from mujoco_sim import run_script
-from mujoco_sim.configs import XgTsConfig, XgTsGaitConfig
-from mujoco_sim.scripts.xg_ts import XgTsDeploy
+from mujoco_sim.configs import WheelLeggedConfig, XgTsGaitConfig
 from mujoco_sim.scripts.xg_ts_gait import XgTsGaitDeploy
+from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 MINIMAL_MJCF = """
@@ -24,15 +23,32 @@ MINIMAL_MJCF = """
 """
 
 
-def test_gait_config_inherits_current_xg_control_parameters():
-    base = XgTsConfig()
-    gait = XgTsGaitConfig()
-    assert replace(gait, num_obs=53).__dict__ == {
-        **base.__dict__,
-        "gait_freq_range": (3.125, 3.125),
-    }
-    assert gait.num_obs == 55
-    assert issubclass(XgTsGaitDeploy, XgTsDeploy)
+def test_gait_config_is_the_xg_base():
+    assert XgTsGaitConfig.__bases__ == (WheelLeggedConfig,)
+    config = XgTsGaitConfig()
+    assert config.num_obs == 55 and config.is_rnn
+    assert config.gait_freq_range == (3.125, 3.125)
+    assert XgTsGaitDeploy.__bases__ == (Zb02wFlatDeploy,)
+
+
+def test_xg_gait_reset_uses_training_base_height(monkeypatch):
+    monkeypatch.setattr(Zb02wFlatDeploy, "reset", lambda self: None)
+    deploy = object.__new__(XgTsGaitDeploy)
+    deploy.data = SimpleNamespace(qpos=np.zeros(23))
+    deploy.reset()
+    assert deploy.data.qpos[2] == 0.5082
+
+
+def test_xg_xml_actuator_order_matches_config_indices():
+    config = XgTsGaitConfig()
+    model = mujoco.MjModel.from_xml_path(str(config.xml_path))
+    assert model.nu == 16
+    for indices, joints in [(config.leg_actions_to_mujoco, ("hip", "thigh", "calf")),
+                            (config.wheel_actions_to_mujoco, ("wheel",))]:
+        assert [model.actuator(i).name for i in indices] == [
+            f"{leg}_{joint}_joint_motor"
+            for joint in joints for leg in ("FL", "FR", "RL", "RR")
+        ]
 
 
 def test_phase_advances_once_per_completed_interval_using_previous_command(monkeypatch):
@@ -51,7 +67,7 @@ def test_phase_advances_once_per_completed_interval_using_previous_command(monke
             self.cmd[:] = [0.0, 0.2 if self.counter < 80 else 0.0, 0.0]
         self.counter += 1
 
-    monkeypatch.setattr(XgTsDeploy, "step", parent_step)
+    monkeypatch.setattr(Zb02wFlatDeploy, "step", parent_step)
     for _ in range(81):
         deploy.step()
     np.testing.assert_array_equal(policy_phases[0], [0.0, 0.0])
@@ -77,7 +93,7 @@ def test_observation_appends_phases_and_does_not_advance_generator(monkeypatch):
     def parent_observations(self):
         self.obs[:53] = np.arange(53)
 
-    monkeypatch.setattr(XgTsDeploy, "update_obs", parent_observations)
+    monkeypatch.setattr(Zb02wFlatDeploy, "update_obs", parent_observations)
     clock = deploy.gait.clock
     for _ in range(3):
         deploy.update_obs()

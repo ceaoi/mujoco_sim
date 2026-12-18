@@ -16,7 +16,6 @@
 | `zb02w_upright` | ZB02W / 平地起身多模式 | `Zb02wUprightConfig` | 双 GRU residual MoE 策略；X / Y / B 选择 mode |
 | `zb02w_ts` | ZB02W / 台阶地形 | `Zb02wTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
 | `zb02w_depth` | ZB02W / 台阶地形 | `Zb02wDepthConfig` | TS 控制逻辑；固定式 64×36 深度相机和 Matplotlib 预览 |
-| `xg_ts` | XG / 台阶地形 | `XgTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
 | `xg_ts_gait` | XG / 台阶地形 | `XgTsGaitConfig` | 55 维 student RNN；53 维本体观测 + 2 维 gait phase |
 | `xg_fall_rec` | XG / 四类跌倒恢复地形 | `XgFallRecConfig` | 50 维 LSTM student；Y 激活，reset 后零力矩自由下落 |
 | `zg_fall_rec` | ZG / 四类跌倒恢复地形 | `ZgFallRecConfig` | 50 维 LSTM student；ZG PD 与力矩上限，Y 激活 |
@@ -41,7 +40,7 @@ projLab/
 - M20 的 MJCF 和 mesh 已包含在 `mujoco_sim/robots/M20_mjcf/`。
 - ZB02W 的 MJCF 默认从主工作区的 `source/` 目录读取。
 - XG 的 MJCF 默认从相邻 `wl_loco` 仓库读取。`xg_ts_gait` 在临时目录合并 XML，支持外部资源只读；旧入口仍会在机器人目录生成 `tmp_merged.xml`。
-- M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
+- M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts_gait` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
 - WH044X 还要求 `Wh044xConfig` 中的 `xml_path` 和 `chassis_build_dir` 指向有效资源。
 
 如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait`、`zg_ts_gait`、`xg_fall_rec` 和 `zg_fall_rec` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
@@ -80,7 +79,7 @@ python mujoco_sim/run_script.py --filename=zb02w_ts
 python mujoco_sim/run_script.py --filename=zb02w_depth
 
 # XG
-python mujoco_sim/run_script.py --filename=xg_ts
+python mujoco_sim/run_script.py --filename=xg_ts_gait
 conda run -n xg_lab python mujoco_sim/run_script.py --filename=xg_ts_gait
 uv run python mujoco_sim/run_script.py --filename=xg_fall_rec
 
@@ -190,38 +189,21 @@ mode 1 持续推进时钟；mode 0、2 在旧时钟 `<= dt` 时将时钟和相�
 
 ### XG 两维 gait phase 学生
 
-`xg_ts_gait` 继承 `xg_ts` 的控制和观测组装，默认加载
+`xg_ts_gait` 直接继承共享的 `Zb02wFlatDeploy` 控制和观测组装，默认加载
 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。启动时检查 ONNX 接口：
 `policy_obs (1,55)`、`h_in/c_in (3,1,256)`，输出
-`actions (1,16)`、`h_out/c_out (3,1,256)`。原 `xg_ts` 面向 53 维旧模型；
-当前默认文件如果已换成 55 维模型，应使用新入口。
+`actions (1,16)`、`h_out/c_out (3,1,256)`。
 
-55 维输入按 `[policy(53), sin(2πt/T), cos(2πt/T)]` 排列，
-最后两维为原始 sin/cos，相位观测不减 `0.5`，与学生 `gait_phase_s` 一致。
-`XgTsGaitConfig` 默认参数为 `gait_period=0.36s`、
-`gait_command_threshold=0.01`、`gait_acceleration_threshold=5.0m/s²`、
-`gait_angular_velocity_threshold=0.5rad/s`，
-控制周期为 `simulation_dt * control_decimation = 0.02s`。
-当 `norm(cmd[y,yaw]) > 0.01`、Base 系质心 `abs(ay) > 5.0m/s²`、
-`abs(wx) > 0.5rad/s` 或 `abs(wz) > 0.5rad/s` 任一条件成立时启动步态。
-所有比较均为严格 `>`，正负方向均可触发；y 轴角速度不参与判断，
-纯前进指令本身不会启动时钟。
-瞬时质心加速度由 MuJoCo 的 `J @ qacc + Jdot @ qvel` 计算后旋转至 Base 系，
-不额外叠加重力项，也不使用速度差分；角速度使用 Base free joint 的原始
-本体系 `rad/s` 数值，不使用 policy 观测的缩放值。
-部署触发条件已改为加速度/角速度，与训练端原来的横向速度触发条件不同；
-训练配置和奖励逻辑未修改。
+`XgTsGaitConfig` 是 XG 配置基类，提供默认关节姿态、20 ms 控制周期、
+RNN 接口和固定 3.125 Hz 步频。`XgFlatConfig` 继承它，覆盖平地策略路径、
+地形、默认关节姿态、前馈模式和固定 2.5 Hz 步频。
 
-相位与训练端 `GlobalGait_s` 一致，使用 float32 秒时钟。
-每步先判断 `not walk_mode and clock <= dt`，再将时钟清零或累加 `dt`，
-并对 `period` 取余；两维相位分别为 `sin(2π*clock/period)` 和
-`cos(2π*clock/period)`，范围为 `[-1,1]`。
-停止步态时继续走到时钟回绕且 `clock <= dt` 后归零，
-初次推理、reset 和静止归零后的观测均为 `[0,1]`；方向反转不额外重置。
-每次推理读取上一控制周期生成的相位，重复读取观测不推进时钟。
-初次推理与手动 reset 都使用复位相位，并清空 LSTM 状态。
-旧 `GaitPhaseGenerator` 仍为 M20 的五维时钟；新入口使用独立的
-`XgGaitPhaseGenerator`。
+55 维输入按 `[policy(53), sin(2π*clock), cos(2π*clock)]` 排列。
+XG/ZG 共用 `CommandGaitPhaseGenerator`，使用归一化 float32 时钟，
+由横向和转向命令决定步态模式，不使用加速度或角速度触发。
+复位与停止归零后的相位均为 `[0,0]`，运行中自然绕回零点时为 `[0,1]`。
+首次策略调用读取复位相位，此后每个完成周期使用上一周期命令推进一次时钟，
+重复读取观测不推进时钟。重置同时清空步态和 LSTM 状态。
 
 无窗口、无真实手柄的真实 ONNX 冒烟验证（500 控制周期，10 秒）可执行：
 
@@ -469,7 +451,7 @@ class Zb02wTsConfig(Zb02wRoughConfig):
     wheel_stop_pid_output_limit: float = 20.0
 ```
 
-`XgTsConfig` 使用相同的停车 PID 参数，其余现有 M20 / ZB02W 配置默认关闭停车 PID。调参时建议先限制 `wheel_stop_pid_output_limit`，再依次调整 `kp`、`ki` 和 `kd`，并观察停车阶段的各轮速度及目标轮速，避免振荡或积分累积过快。当前代码中的 `wheel_action_vel_deadzone` 仅被读取，相关死区处理已注释，因此该字段不会使策略轮速自动归零。
+`XgTsGaitConfig` 默认关闭停车 PID，保留可配置的 PID 参数，其余现有 M20 / ZB02W 配置默认关闭停车 PID。调参时建议先限制 `wheel_stop_pid_output_limit`，再依次调整 `kp`、`ki` 和 `kd`，并观察停车阶段的各轮速度及目标轮速，避免振荡或积分累积过快。当前代码中的 `wheel_action_vel_deadzone` 仅被读取，相关死区处理已注释，因此该字段不会使策略轮速自动归零。
 
 ## 配置要点
 
@@ -486,11 +468,13 @@ MujocoSimConfig
 │   │   └── Zb02wRoughConfig
 │   │       └── Zb02wTsConfig
 │   │           └── Zb02wDepthConfig
-│   └── XgTsConfig
+│   └── XgTsGaitConfig
+│       ├── XgFlatConfig
+│       └── XgFallRecConfig
 └── Wh044xConfig
 ```
 
-M20 / ZB02W 的 Rough 和 TS 配置继承对应机器人的 Flat 配置；XG 当前仅提供独立的 TS 配置。所有序列参数使用 tuple；需要调整配置时应继续创建子类，而不是修改已有配置实例。
+M20 / ZB02W 的 Rough 和 TS 配置继承对应机器人的 Flat 配置；XG 以 TS gait 配置为基础派生 Flat 和跌倒恢复配置。所有序列参数使用 tuple；需要调整配置时应继续创建子类，而不是修改已有配置实例。
 
 | 字段 | 作用 |
 |---|---|
@@ -547,7 +531,7 @@ mujoco_sim/
 │   ├── zb02w_upright.py
 │   ├── zb02w_ts.py
 │   ├── zb02w_depth.py
-│   ├── xg_ts.py
+│   ├── xg_ts_gait.py
 │   └── wh044x.py
 ├── robots/
 │   ├── M20_mjcf/              # M20 模型与 mesh

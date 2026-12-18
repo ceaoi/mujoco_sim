@@ -12,7 +12,6 @@ from mujoco_sim.configs import (
     PROJECT_ROOT,
     WheelLeggedConfig,
     XgFlatConfig,
-    XgTsConfig,
     XgTsGaitConfig,
 )
 from mujoco_sim.scripts.xg_flat import XgFlatDeploy
@@ -85,7 +84,7 @@ def test_xg_flat_config_matches_feed_forward_training_interface():
 
 def test_xg_flat_preserves_xg_joint_and_control_configuration():
     flat = XgFlatConfig()
-    student = XgTsConfig()
+    student = XgTsGaitConfig()
 
     assert flat.leg_joint_idx == (0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14)
     assert flat.wheel_joint_idx == (3, 7, 11, 15)
@@ -111,7 +110,8 @@ def test_xg_flat_preserves_xg_joint_and_control_configuration():
     assert flat.kdsVel == student.kdsVel
     assert flat.action_scale_pos == student.action_scale_pos
     assert flat.action_scale_vel == student.action_scale_vel
-    assert student.num_obs == 53 and student.is_rnn
+    assert student.num_obs == 55 and student.is_rnn
+    assert XgFlatConfig.__bases__ == (XgTsGaitConfig,)
     assert student.default_angles_leg[:4] == (-0.05, 0.05, -0.05, 0.05)
     assert student.default_angles_leg[4:] == flat.default_angles_leg[4:]
     gait_student = XgTsGaitConfig()

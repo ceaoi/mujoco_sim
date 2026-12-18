@@ -5,12 +5,16 @@ from tempfile import TemporaryDirectory
 import mujoco
 
 from mujoco_sim.configs import XgTsGaitConfig
-from mujoco_sim.scripts.xg_ts import XgTsDeploy
+from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 
-class XgTsGaitDeploy(XgTsDeploy):
+class XgTsGaitDeploy(Zb02wFlatDeploy):
     """Deploy the 55-D XG student using policy observations followed by gait phase."""
+
+    def reset(self):
+        super().reset()
+        self.data.qpos[2] = 0.5082
 
     def _init_control(self):
         super()._init_control()

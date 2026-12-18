@@ -12,7 +12,7 @@ from mujoco_sim.configs import (
     WheelLeggedConfig,
     ZgTsGaitConfig,
 )
-from mujoco_sim.scripts.xg_ts import XgTsDeploy
+from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
 from mujoco_sim.scripts.zg_ts_gait import ZgTsGaitDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
@@ -92,8 +92,8 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
             observed.append(self.obs.copy())
         self.counter += 1
 
-    monkeypatch.setattr(XgTsDeploy, "update_obs", parent_observations)
-    monkeypatch.setattr(XgTsDeploy, "step", parent_step)
+    monkeypatch.setattr(Zb02wFlatDeploy, "update_obs", parent_observations)
+    monkeypatch.setattr(Zb02wFlatDeploy, "step", parent_step)
     for _ in range(81):
         deploy.step()
     assert len(observed) == 3

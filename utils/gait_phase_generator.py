@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from mujoco_sim.configs import M20FlatConfig, XgFlatConfig, ZgTsGaitConfig
+from mujoco_sim.configs import M20FlatConfig, XgTsGaitConfig, ZgTsGaitConfig
 
 
 class GaitPhaseGenerator:
@@ -80,7 +80,7 @@ class GaitPhaseGenerator:
 class CommandGaitPhaseGenerator:
     """Command-driven normalized gait clock with fixed or command-dependent frequency."""
 
-    def __init__(self, config: XgFlatConfig | ZgTsGaitConfig):
+    def __init__(self, config: XgTsGaitConfig | ZgTsGaitConfig):
         self.freq_min = np.float32(config.gait_freq_range[0])
         self.freq_span = np.float32(config.gait_freq_range[1] - config.gait_freq_range[0])
         self.freq = self.freq_min
