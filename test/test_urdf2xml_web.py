@@ -15,8 +15,8 @@ from urllib.parse import urlencode
 import mujoco
 import pytest
 
-from mujoco_sim.utils import urdf2xml
-from mujoco_sim.utils import urdf2xml_web as web
+from mujoco_sim.tools import urdf2xml
+from mujoco_sim.tools import urdf2xml_web as web
 
 
 @pytest.fixture

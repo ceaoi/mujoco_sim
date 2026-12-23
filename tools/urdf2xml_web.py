@@ -26,7 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mujoco_sim.utils.urdf2xml import convert_urdf_to_mjcf  # noqa: E402
+from mujoco_sim.tools.urdf2xml import convert_urdf_to_mjcf  # noqa: E402
 
 DEFAULTS = {
     "urdf_path": "",

@@ -10,9 +10,9 @@ from contextlib import contextmanager
 
 import pytest
 
-from mujoco_sim.utils import pull_file_web as web
-from mujoco_sim.utils import remote_file_sync as sync
-from mujoco_sim.utils.remote_file_sync import RemoteFileSyncConfig
+from mujoco_sim.tools import pull_file_web as web
+from mujoco_sim.tools import remote_file_sync as sync
+from mujoco_sim.tools.remote_file_sync import RemoteFileSyncConfig
 
 
 @pytest.fixture
