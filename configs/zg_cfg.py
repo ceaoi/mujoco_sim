@@ -58,6 +58,19 @@ class ZgTsGaitConfig(WheelLeggedConfig):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ZgGyrateConfig(ZgTsGaitConfig):
+    """Stateless MixActor with 50 policy observations and three mode indicators."""
+
+    policy_path: Path = PROJECT_ROOT / "logs/rsl_rl/gyrate_mix/1_exported/policy.onnx"
+    terrain_xml_path: Path | None = None
+    num_obs: int = 50
+    is_rnn: bool = False
+
+    wheel_action_vel_deadzone: float = 0.01
+    wheel_stop_pid_enabled: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
 class ZgFallRecConfig(ZgTsGaitConfig):
     """50-D recurrent ZG fall recovery with passive, randomized resets."""
 

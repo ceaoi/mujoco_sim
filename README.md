@@ -13,6 +13,7 @@
 | `zb02w_flat` | ZB02W / 平地 | `Zb02wFlatConfig` | RNN ONNX 策略；腿位置 PD + 轮速度 PD |
 | `zb02w_rough` | ZB02W / 台阶地形 | `Zb02wRoughConfig` | RNN ONNX 策略；额外合并 `rough_stairs.xml` |
 | `zb02w_gyrate` | ZB02W / 平地多模式 | `Zb02wGyrateConfig` | GRU 编码的 residual MoE 策略；X / Y / B 选择 mode |
+| `zg_gyrate` | ZG / 平地多模式 | `ZgGyrateConfig` | 无状态 MixActor；50 维 policy + 3 维 mode，X / Y / B 切换 |
 | `zb02w_upright` | ZB02W / 平地起身多模式 | `Zb02wUprightConfig` | 双 GRU residual MoE 策略；X / Y / B 选择 mode |
 | `zb02w_ts` | ZB02W / 台阶地形 | `Zb02wTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
 | `zb02w_depth` | ZB02W / 台阶地形 | `Zb02wDepthConfig` | TS 控制逻辑；固定式 64×36 深度相机和 Matplotlib 预览 |
@@ -43,7 +44,7 @@ projLab/
 - M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts_gait` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
 - WH044X 还要求 `Wh044xConfig` 中的 `xml_path` 和 `chassis_build_dir` 指向有效资源。
 
-如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait`、`zg_ts_gait`、`xg_fall_rec` 和 `zg_fall_rec` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
+如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait`、`zg_ts_gait`、`xg_fall_rec`、`zg_fall_rec` 和 `zg_gyrate` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
 
 ## 安装
 
@@ -319,6 +320,29 @@ run_script.py
 - `Zb02wGyrateDeploy`：在 50 维 policy 观测后拼接 mode one-hot，并单独维护 GRU 的 `h_in/h_out`；不使用通用基类面向 LSTM 的 `h_in/c_in` 路径。
 - `Zb02wUprightDeploy`：复用多模式切换和扭矩响应，在 53 维 policy 观测后拼接 mode one-hot，并维护 routing encoder 与 latent estimator 的两组 GRU hidden state。
 - `MujocoDeployWh`：轻量扩展点；WH044X 的底盘模式切换和运动学控制实现在 `scripts/wh044x.py`。
+
+## ZG 无状态多模式 MixActor
+
+```bash
+uv run --no-sync python mujoco_sim/run_script.py --filename=zg_gyrate
+```
+
+如果环境尚未安装 pygame，可使用 `uv run --no-sync --with pygame python mujoco_sim/run_script.py --filename=zg_gyrate`。
+
+`zg_gyrate` 使用 `ZgGyrateConfig`，默认读取
+`logs/rsl_rl/gyrate_mix/1_exported/policy.onnx` 和工作区内
+`wl_locox/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml`。
+场景在临时目录合并，加载后清理，不在机器人资产目录生成文件。
+
+ONNX 输入只有 `obs: float32[1, 53]`，输出只有 `actions: float32[1, 16]`，不维护 RNN 状态。
+观测依次为机体角速度（3）、重力投影（3）、相对腿关节角（12）、腿和轮关节速度（16）、
+上一动作（16），最后追加三维 mode one-hot。X/Y/B 分别选择 mode 0/1/2，持续保持；L2 重置到 mode 0。
+
+默认关节角与当前 ZG 训练资产一致，包括 hip 的 `(-0.05, 0.05, -0.05, 0.05)`。
+观测按训练顺序裁剪、缩放；原始动作先限制为 ±100，再按腿位置 ×0.5、轮速 ×20 处理。
+位置和轮速目标限制为 ±100，轮速额外应用 `0.01 rad/s` 连续死区。
+复用旧 gyrate 的 PD 和 5 ms 达到 95% 的力矩响应；不调整 MJCF 力矩上限或复现训练的随机执行器延迟。
+控制周期为 `0.0005 × 40 = 0.02 s`。重置到高度 0.62、默认腿部关节角和零速度。
 
 ## ZB02W 多模式 GRU MoE 策略
 
