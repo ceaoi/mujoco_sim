@@ -1,0 +1,76 @@
+{
+  "hosts": [
+    {
+      "id": "l40",
+      "name": "l40",
+      "target": "l40",
+      "port": null,
+      "paths": [
+        {
+          "id": "l40-zg_teacher",
+          "name": "zg_teacher",
+          "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/zg_teacher",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_teacher/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "l40-xg_student",
+          "name": "xg_student",
+          "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/xg_student",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_student/100_model",
+          "file_pattern": "model_*.pt"
+        }
+      ]
+    },
+    {
+      "id": "zb5090",
+      "name": "zb5090",
+      "target": "zb5090",
+      "port": null,
+      "paths": [
+        {
+          "id": "zb5090-zg_teacher",
+          "name": "zg_teacher",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_teacher",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_teacher/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "zb5090-zg_student",
+          "name": "zg_student",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_student",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_student/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "zb5090-xg_teacher",
+          "name": "xg_teacher",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "zb5090-xg_student",
+          "name": "xg_student",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_student",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_student/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "zb5090-gyrate_base",
+          "name": "gyrate_base",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_base",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_base/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "zb5090-gyrate_upright",
+          "name": "gyrate_upright",
+          "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_upright",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_upright/100_model",
+          "file_pattern": "model_*.pt"
+        }
+      ]
+    }
+  ]
+}

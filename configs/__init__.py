@@ -1,6 +1,5 @@
 from .base_cfg import MUJOCO_SIM_ROOT, PROJECT_ROOT, MujocoSimConfig, WheelLeggedConfig
 from .m20_cfg import M20FlatConfig, M20RoughConfig
-from .remote_file_sync_cfg import RemoteFileSyncConfig
 from .wh044x_cfg import Wh044xConfig
 from .xg_cfg import XgFallRecConfig, XgFlatConfig, XgTsGaitConfig
 from .zb02w_cfg import (
@@ -21,7 +20,6 @@ __all__ = [
     "WheelLeggedConfig",
     "M20FlatConfig",
     "M20RoughConfig",
-    "RemoteFileSyncConfig",
     "XgFlatConfig",
     "XgFallRecConfig",
     "XgTsGaitConfig",

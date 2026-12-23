@@ -1,14 +1,11 @@
 import json
-import runpy
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
-import mujoco_sim.configs as sync_configs
-from mujoco_sim.configs import PROJECT_ROOT, RemoteFileSyncConfig
-from mujoco_sim.utils import pull_file as remote_sync
+from mujoco_sim.utils import remote_file_sync as remote_sync
+from mujoco_sim.utils.remote_file_sync import RemoteFileSyncConfig
 
 
 def _scan_result(entries):
@@ -21,21 +18,16 @@ def _scan_result(entries):
     )
 
 
-def test_remote_file_sync_config_defaults():
-    config = RemoteFileSyncConfig()
+def test_remote_file_sync_config_uses_explicit_paths(tmp_path):
+    config = RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=tmp_path)
 
-    assert config.remote_url == (
-        "sftp://l40/data/chensj/wl_lab2/logs/rsl_rl/zb02w_teacher"
-    )
+    assert config.remote_url == "sftp://host/logs"
+    assert config.local_dir == tmp_path
     assert config.file_pattern == "model_*.pt"
-    assert config.local_dir.is_absolute()
-    assert config.local_dir.is_relative_to(PROJECT_ROOT)
 
 
 def test_parse_sftp_url_supports_username_port_and_decoded_path():
-    location = remote_sync.parse_sftp_url(
-        "sftp://alice@example.test:2222/data/model%20logs"
-    )
+    location = remote_sync.parse_sftp_url("sftp://alice@example.test:2222/data/model%20logs")
 
     assert location.host == "example.test"
     assert location.port == 2222
@@ -87,13 +79,10 @@ def test_file_pattern_filters_before_selecting_latest(tmp_path, monkeypatch):
     monkeypatch.setattr(
         remote_sync,
         "_download_without_overwrite",
-        lambda location, remote_path, destination: selected_paths.append(remote_path)
-        or True,
+        lambda location, remote_path, destination: selected_paths.append(remote_path) or True,
     )
 
-    assert remote_sync.sync_latest_remote_file(
-        RemoteFileSyncConfig(local_dir=tmp_path)
-    )
+    assert remote_sync.sync_latest_remote_file(RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=tmp_path))
     assert selected_paths == ["/logs/run/model_40.pt"]
 
 
@@ -102,9 +91,7 @@ def test_list_remote_entries_decodes_metadata_and_uses_ssh_config(monkeypatch):
 
     def fake_run(command, **kwargs):
         calls.append((command, kwargs))
-        return _scan_result(
-            [{"name": "run", "path": "/logs/run", "mtime_ns": 123}]
-        )
+        return _scan_result([{"name": "run", "path": "/logs/run", "mtime_ns": 123}])
 
     monkeypatch.setattr(remote_sync.subprocess, "run", fake_run)
     location = remote_sync.SftpLocation("l40", "/logs", port=2222)
@@ -183,14 +170,12 @@ def test_missing_local_directory_stops_before_remote_access(tmp_path, monkeypatc
     monkeypatch.setattr(
         remote_sync,
         "_list_remote_entries",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("remote access must not occur")
-        ),
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("remote access must not occur")),
     )
 
     with pytest.raises(remote_sync.RemoteFileSyncError, match="does not exist"):
         remote_sync.sync_latest_remote_file(
-            RemoteFileSyncConfig(local_dir=missing_directory)
+            RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=missing_directory)
         )
     assert not missing_directory.exists()
 
@@ -199,7 +184,7 @@ def test_no_remote_directory_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(remote_sync, "_list_remote_entries", lambda *args, **kwargs: [])
 
     with pytest.raises(remote_sync.RemoteFileSyncError, match="No subdirectories"):
-        remote_sync.sync_latest_remote_file(RemoteFileSyncConfig(local_dir=tmp_path))
+        remote_sync.sync_latest_remote_file(RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=tmp_path))
 
 
 def test_no_matching_file_is_reported(tmp_path, monkeypatch, capsys):
@@ -214,7 +199,7 @@ def test_no_matching_file_is_reported(tmp_path, monkeypatch, capsys):
     )
 
     with pytest.raises(remote_sync.RemoteFileSyncError, match="No files matching"):
-        remote_sync.sync_latest_remote_file(RemoteFileSyncConfig(local_dir=tmp_path))
+        remote_sync.sync_latest_remote_file(RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=tmp_path))
     assert "Latest remote directory: /logs/run" in capsys.readouterr().out
 
 
@@ -233,13 +218,11 @@ def test_existing_destination_is_skipped_without_download(tmp_path, monkeypatch,
     monkeypatch.setattr(
         remote_sync,
         "_download_without_overwrite",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("download must not occur")
-        ),
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("download must not occur")),
     )
 
     copied = remote_sync.sync_latest_remote_file(
-        RemoteFileSyncConfig(local_dir=tmp_path)
+        RemoteFileSyncConfig(remote_url="sftp://host/logs", local_dir=tmp_path)
     )
 
     assert not copied
@@ -247,9 +230,7 @@ def test_existing_destination_is_skipped_without_download(tmp_path, monkeypatch,
     assert "Skipped existing local file" in capsys.readouterr().out
 
 
-def test_download_publishes_original_name_and_removes_temporary_file(
-    tmp_path, monkeypatch
-):
+def test_download_publishes_original_name_and_removes_temporary_file(tmp_path, monkeypatch):
     location = remote_sync.SftpLocation("l40", "/logs")
     destination = tmp_path / "model_40.pt"
 
@@ -269,9 +250,7 @@ def test_download_publishes_original_name_and_removes_temporary_file(
     assert list(tmp_path.iterdir()) == [destination]
 
 
-def test_download_does_not_overwrite_file_created_during_transfer(
-    tmp_path, monkeypatch
-):
+def test_download_does_not_overwrite_file_created_during_transfer(tmp_path, monkeypatch):
     location = remote_sync.SftpLocation("l40", "/logs")
     destination = tmp_path / "model_60.pt"
 
@@ -288,30 +267,3 @@ def test_download_does_not_overwrite_file_created_during_transfer(
     )
     assert destination.read_bytes() == b"raced"
     assert all(not path.name.endswith(".part") for path in tmp_path.iterdir())
-
-
-def test_main_returns_nonzero_and_prints_error(monkeypatch, capsys):
-    monkeypatch.setattr(
-        remote_sync,
-        "sync_latest_remote_file",
-        lambda config: (_ for _ in ()).throw(remote_sync.RemoteFileSyncError("boom")),
-    )
-
-    assert remote_sync.main() == 1
-    assert "[remote_file_sync] Error: boom" in capsys.readouterr().err
-
-
-def test_direct_pull_file_entry_point_runs_without_import_errors(tmp_path, monkeypatch):
-    entry_point = Path(remote_sync.__file__).with_name("pull_file.py")
-    missing_directory = tmp_path / "missing"
-    monkeypatch.setattr(
-        sync_configs,
-        "RemoteFileSyncConfig",
-        lambda: RemoteFileSyncConfig(local_dir=missing_directory),
-    )
-
-    with pytest.raises(SystemExit) as exc_info:
-        runpy.run_path(str(entry_point), run_name="__main__")
-
-    assert exc_info.value.code == 1
-    assert not missing_directory.exists()

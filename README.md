@@ -583,53 +583,80 @@ mujoco_sim/
 
 ## URDF 转 MJCF
 
-`utils/urdf2xml.py` 使用 MuJoCo 官方 Python API 编译 URDF，并自动处理常见 mesh 路径、浮动基座、视觉 / 碰撞分类、灯光、地面和 motor actuator。
-
-转换时，脚本会先在临时 URDF 中使用绝对 mesh 路径，避免临时文件复制到 `/tmp` 后无法编译；最终 MJCF 中的 `<mesh file="...">` 会改为相对于输出 XML 所在目录的路径。`--keep-temp` 保留的中间 URDF 仍使用绝对路径。
+使用独立的本机 Web 服务配置和执行转换：
 
 ```bash
-# 默认输出为输入文件同目录下的同名 .xml
-python mujoco_sim/utils/urdf2xml.py \
-  --path=/path/to/robot.urdf \
-  --base=base_link
-
-# 指定输出并允许覆盖
-python mujoco_sim/utils/urdf2xml.py \
-  --path=/path/to/robot.urdf \
-  --base=base_link \
-  --output=/path/to/robot.xml \
-  --overwrite
+uv run python mujoco_sim/utils/urdf2xml_web.py
 ```
 
-常用参数：
+浏览器打开 **http://127.0.0.1:8767**。服务仅监听本机，可持续运行，按 `Ctrl+C` 退出。
+如需修改端口，启动时添加 `--port 8768`。模型拉取 Web 独立运行，两者互不影响。
 
-| 参数 | 说明 |
+1. 填写或浏览选择运行服务的机器上的 URDF 文件，并填写浮动基座名称（例如 `base_link`）。
+2. 输出 XML 留空时自动使用 URDF 同目录、同名的 `.xml`，也可填写路径或选择输出目录。
+3. 根据需要勾选“覆盖已有 XML”，在“高级设置”中调整转换参数，然后点击“开始转换”。
+4. 查看实际转换阶段、实时日志和最终输出路径；失败时页面显示具体错误。
+
+目录浏览只列出当前目录的一层内容，支持返回上级和直接输入目录。输入文件选择显示目录及 `.urdf` 文件，
+输出目录、package 搜索目录和映射目录使用目录选择。文件均保留在服务所在机器，不需要上传。
+
+| 页面设置 | 默认值 / 行为 |
 |---|---|
-| `--path` | 必填，输入 URDF |
-| `--base` | 必填，接收 `<freejoint/>` 的 body 名称；不存在时会创建包裹 body |
-| `--output` | 输出 XML；默认与 URDF 同目录、同名 |
-| `--overwrite` | 覆盖已有输出 |
-| `--package-map pkg=/path/to/pkg` | 显式指定 ROS package 路径，可重复使用 |
-| `--package-root /path/to/root` | 添加自动发现 package 的根目录，可重复使用 |
-| `--no-mesh-fix` | 跳过 mesh 路径重写 |
-| `--allow-missing-meshes` | mesh 未解析成功时仍继续交给 MuJoCo 编译 |
-| `--keep-temp` | 在输出旁保留解析过 mesh 路径的临时 URDF |
-| `--discard-visual` | 使用 MuJoCo 默认行为，丢弃纯视觉 mesh |
-| `--no-actuator` | 不自动为标量可动关节添加 motor |
-| `--motor-force-limit` | 自动生成 motor 的 `ctrlrange` / `forcerange` 绝对值，默认 99 |
+| 输入 URDF、基座名称 | 留空，必填；基座名称须符合现有浮动基座转换要求 |
+| 输出 XML | 输入 URDF 同目录、同名 `.xml` |
+| 覆盖已有 XML | 关闭；已存在时明确报错 |
+| 修复 mesh 路径 | 开启；查找相邻 meshes 目录并解析 package 路径 |
+| 保留视觉模型 | 开启 |
+| 自动添加 motor | 开启，仅处理标量可动关节 |
+| motor 力矩上限 | `99`，生成 `[-99, 99]` 的 ctrlrange/forcerange |
+| Package 搜索目录 | 空列表，可新增、删除、浏览目录 |
+| Package 路径映射 | 空列表，可新增、删除包名和目录的映射，优先于自动搜索 |
+| 保留中间 URDF | 关闭；开启后输出 `<XML名称>_resolved_mesh_paths.urdf` |
+| 允许缺失 mesh | 关闭；开启仅表示继续交给 MuJoCo 编译，不保证转换成功 |
 
-查看完整参数：
+表单不保存到文件或浏览器存储，每次打开页面恢复默认值。刷新页面可查看当前或最近一次任务的状态与日志，
+服务重启后清空任务状态。同时只允许一个转换任务，日志最多保留最近 2000 行并提示省略行数。
 
-```bash
-python mujoco_sim/utils/urdf2xml.py --help
-```
+转换在按需创建的子进程中执行。原始 URDF 不改写，输出先生成到目标目录内的临时 XML，经过全部后处理和
+质量校验后再发布；覆盖时原子替换，否则拒绝覆盖转换期间新出现的同名文件。转换失败时保留已有 XML。
+正常退出服务会终止转换子进程并清理临时产物。空闲时不启动 MuJoCo 子进程、不扫描目录、不轮询任务。
+
+`utils/urdf2xml.py` 仅保留 Python 转换函数，不再提供命令行转换操作。转换继续使用 MuJoCo 官方 API，
+处理浮动基座、视觉/碰撞分类、灯光、地面、motor 和最终质量校验；最终 XML 的 mesh 路径相对于输出目录，
+保留的中间 URDF 中 mesh 使用绝对路径。Web 展示阶段和日志，不包含三维预览。
 
 ## 拉取最新模型
 
-在 `mujoco_sim/configs/remote_file_sync_cfg.py` 中配置 SFTP 路径、文件通配名和本地目录，然后从项目根目录运行：
+从工作区根目录启动，无需安装额外 Web 依赖：
 
 ```bash
-python mujoco_sim/utils/pull_file.py
+uv run python mujoco_sim/utils/pull_file_web.py
 ```
 
-脚本会从远端最新一级子目录中下载修改时间最新的匹配文件；本地目录不存在或没有匹配文件时会明确报错，同名文件已存在时跳过。
+浏览器打开 **http://127.0.0.1:8765**。服务仅监听本机回环地址；可以一直运行，按 `Ctrl+C` 退出。
+
+- 在页面新增、编辑或删除 SSH 主机；每台主机可保存多组远端目录、本地目录及文件匹配规则。
+- SSH 目标填写 `~/.ssh/config` 中的别名（例如 `l40`）或 `user@host`，端口留空时使用系统 SSH 配置。
+- 下拉选择主机和路径，按“拉取最新文件”。选择规则：按修改时间选最新一级子目录，再选最新匹配文件；时间相同时按名称排序。
+- 默认跳过已有同名文件；勾选“覆盖已有文件”后先下载临时文件，成功后原子替换。传输失败保留原文件并清理临时文件。
+- 本地路径指运行服务的机器上的绝对目录，需事先创建。文件匹配规则默认为 `model_*.pt`。
+- 页面显示扫描、下载及完成/跳过/失败状态，下载期间显示字节数和百分比。刷新页面可恢复当前任务进度；同时只允许一个拉取任务。
+
+主机和路径统一配置在 `mujoco_sim/configs/pull_file_web.json`，页面增删改直接保存至此文件。
+当前包含：`l40` 的 `zg_teacher`，以及 `zb5090` 的
+`zg_teacher`、`zg_student`、`xg_teacher`、`xg_student`、`gyrate_base`、`gyrate_upright`，共 2 台主机、7 组路径。
+文件损坏时明确报错，不会自动重置。
+使用 `--config` 指定的新文件不存在时，从仓库 JSON 复制初始化。
+可指定端口和配置文件：
+
+```bash
+uv run python mujoco_sim/utils/pull_file_web.py --port 8766 --config /tmp/pull_file_web.json
+```
+
+连接使用系统 OpenSSH 密钥或 SSH agent，不在网页输入或保存密码。请先在终端完成目标主机的首次信任和认证，
+确认 `ssh -o BatchMode=yes l40 true` 可运行；远端需安装 `python3` 并支持 SFTP。
+SSH/SFTP 失败时页面显示错误，不会关闭主机密钥验证。
+
+空闲时没有远端扫描、文件传输检查或浏览器任务轮询。仅任务运行时检查下载临时文件大小并通过 SSE 推送进度，
+任务结束后关闭订阅。服务重启后保留主机/路径配置，任务状态不持久化，也不会自动重试拉取；正常退出会中止进行中的任务。
+拉取逻辑位于 `mujoco_sim/utils/remote_file_sync.py`；启动入口统一为 `pull_file_web.py`。

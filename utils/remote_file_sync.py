@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Copy the newest matching file from the newest remote directory."""
 
 from __future__ import annotations
@@ -7,21 +6,15 @@ import fnmatch
 import json
 import os
 import shlex
+import signal
 import subprocess
-import sys
 import tempfile
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
-
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from mujoco_sim.configs import RemoteFileSyncConfig
-
 
 _RESULT_PREFIX = "REMOTE_FILE_SYNC_RESULT="
 _REMOTE_LIST_SCRIPT = f"""
@@ -43,10 +36,20 @@ with os.scandir(directory) as iterator:
         if include:
             stat_result = entry.stat(follow_symlinks=False)
             entries.append(
-                {{"name": entry.name, "path": entry.path, "mtime_ns": stat_result.st_mtime_ns}}
+                {{"name": entry.name, "path": entry.path,
+                  "mtime_ns": stat_result.st_mtime_ns, "size": stat_result.st_size}}
             )
 print(result_prefix + json.dumps(entries, ensure_ascii=False))
 """.strip()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RemoteFileSyncConfig:
+    """Transfer settings supplied by the selected JSON host and path."""
+
+    remote_url: str
+    local_dir: Path
+    file_pattern: str = "model_*.pt"
 
 
 class RemoteFileSyncError(RuntimeError):
@@ -76,6 +79,7 @@ class RemoteEntry:
     name: str
     path: str
     mtime_ns: int
+    size: int = 0
 
 
 def parse_sftp_url(remote_url: str) -> SftpLocation:
@@ -87,15 +91,11 @@ def parse_sftp_url(remote_url: str) -> SftpLocation:
         raise RemoteFileSyncError(f"Invalid SFTP URL {remote_url!r}: {exc}") from exc
 
     if parsed.scheme.lower() != "sftp":
-        raise RemoteFileSyncError(
-            f"Invalid remote URL scheme {parsed.scheme!r}; expected 'sftp'"
-        )
+        raise RemoteFileSyncError(f"Invalid remote URL scheme {parsed.scheme!r}; expected 'sftp'")
     if parsed.hostname is None:
         raise RemoteFileSyncError("Invalid SFTP URL: host is missing")
     if parsed.password is not None:
-        raise RemoteFileSyncError(
-            "Passwords in SFTP URLs are not supported; use OpenSSH authentication"
-        )
+        raise RemoteFileSyncError("Passwords in SFTP URLs are not supported; use OpenSSH authentication")
     if parsed.query or parsed.fragment:
         raise RemoteFileSyncError("SFTP URL must not contain a query or fragment")
 
@@ -147,15 +147,43 @@ def _decode_remote_entries(stdout: str) -> list[RemoteEntry]:
             path = item["path"]
             mtime_ns = item["mtime_ns"]
         except KeyError as exc:
-            raise RemoteFileSyncError(
-                f"Remote scan metadata is missing field {exc.args[0]!r}"
-            ) from exc
+            raise RemoteFileSyncError(f"Remote scan metadata is missing field {exc.args[0]!r}") from exc
         if not isinstance(name, str) or not isinstance(path, str):
             raise RemoteFileSyncError("Remote entry name and path must be strings")
         if isinstance(mtime_ns, bool) or not isinstance(mtime_ns, int):
             raise RemoteFileSyncError("Remote entry mtime_ns must be an integer")
-        entries.append(RemoteEntry(name=name, path=path, mtime_ns=mtime_ns))
+        entries.append(RemoteEntry(name=name, path=path, mtime_ns=mtime_ns, size=item.get("size", 0)))
     return entries
+
+
+def _run_process(
+    command: list[str], *, input: str | None = None, on_wait: Callable[[], None] | None = None
+) -> subprocess.CompletedProcess:
+    """Drain process output while allowing progress and cancellation during a transfer."""
+    if on_wait is None:
+        return subprocess.run(command, input=input, capture_output=True, text=True, check=False)
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        try:
+            while True:
+                on_wait()
+                try:
+                    stdout, stderr = process.communicate(input=input, timeout=0.25)
+                    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+                except subprocess.TimeoutExpired:
+                    input = None
+        except BaseException:
+            # SFTP may spawn SSH (and ProxyCommand children); stop the whole task group.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
 
 
 def _list_remote_entries(
@@ -163,25 +191,17 @@ def _list_remote_entries(
     directory: str,
     *,
     entry_type: str,
+    on_wait: Callable[[], None] | None = None,
 ) -> list[RemoteEntry]:
-    remote_command = shlex.join(
-        ("python3", "-c", _REMOTE_LIST_SCRIPT, entry_type, directory)
-    )
+    remote_command = shlex.join(("python3", "-c", _REMOTE_LIST_SCRIPT, entry_type, directory))
     try:
-        result = subprocess.run(
-            _ssh_command(location, remote_command),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = _run_process(_ssh_command(location, remote_command), on_wait=on_wait)
     except OSError as exc:
         raise RemoteFileSyncError(f"Failed to start SSH: {exc}") from exc
 
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "no error output"
-        raise RemoteFileSyncError(
-            f"Remote {entry_type} scan failed with exit code {result.returncode}: {detail}"
-        )
+        raise RemoteFileSyncError(f"Remote {entry_type} scan failed with exit code {result.returncode}: {detail}")
     return _decode_remote_entries(result.stdout)
 
 
@@ -193,9 +213,7 @@ def _select_latest(entries: list[RemoteEntry]) -> RemoteEntry | None:
 
 def _quote_sftp_path(path: str) -> str:
     if "\n" in path or "\r" in path or "\x00" in path:
-        raise RemoteFileSyncError(
-            "SFTP paths containing newline, carriage return, or NUL are not supported"
-        )
+        raise RemoteFileSyncError("SFTP paths containing newline, carriage return, or NUL are not supported")
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -203,29 +221,23 @@ def _run_sftp_get(
     location: SftpLocation,
     remote_path: str,
     local_path: Path,
+    *,
+    on_wait: Callable[[], None] | None = None,
 ) -> None:
-    command = ["sftp", "-b", "-"]
+    command = ["sftp", "-o", "BatchMode=yes", "-b", "-"]
     if location.port is not None:
         command.extend(("-P", str(location.port)))
     command.append(location.ssh_target)
     batch = f"get {_quote_sftp_path(remote_path)} {_quote_sftp_path(str(local_path))}\n"
 
     try:
-        result = subprocess.run(
-            command,
-            input=batch,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = _run_process(command, input=batch, on_wait=on_wait)
     except OSError as exc:
         raise RemoteFileSyncError(f"Failed to start SFTP: {exc}") from exc
 
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "no error output"
-        raise RemoteFileSyncError(
-            f"SFTP download failed with exit code {result.returncode}: {detail}"
-        )
+        raise RemoteFileSyncError(f"SFTP download failed with exit code {result.returncode}: {detail}")
 
 
 def _download_without_overwrite(
@@ -252,63 +264,104 @@ def _download_without_overwrite(
         temporary_path.unlink(missing_ok=True)
 
 
-def sync_latest_remote_file(config: RemoteFileSyncConfig) -> bool:
+def _download_with_progress(
+    location: SftpLocation,
+    remote_file: RemoteEntry,
+    destination: Path,
+    *,
+    overwrite: bool,
+    progress: Callable[[dict], None] | None,
+) -> bool:
+    descriptor, name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".part", dir=destination.parent)
+    os.close(descriptor)
+    temporary = Path(name)
+
+    def report() -> None:
+        if progress is not None:
+            received = temporary.stat().st_size
+            progress(
+                {
+                    "stage": "downloading",
+                    "remote_path": remote_file.path,
+                    "local_path": str(destination),
+                    "downloaded": received,
+                    "total": remote_file.size,
+                    "percent": min(99, received * 100 / remote_file.size) if remote_file.size else 0,
+                }
+            )
+
+    try:
+        _run_sftp_get(location, remote_file.path, temporary, on_wait=report)
+        report()
+        if overwrite:
+            os.replace(temporary, destination)
+        else:
+            try:
+                os.link(temporary, destination)
+            except FileExistsError:
+                return False
+        return True
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def sync_latest_remote_file(
+    config: RemoteFileSyncConfig,
+    *,
+    overwrite: bool = False,
+    progress: Callable[[dict], None] | None = None,
+) -> bool:
     """Synchronize one file and return whether a new local file was copied."""
     local_dir = Path(config.local_dir)
     if not local_dir.is_dir():
-        raise RemoteFileSyncError(
-            f"Local destination directory does not exist or is not a directory: {local_dir}"
-        )
+        raise RemoteFileSyncError(f"Local destination directory does not exist or is not a directory: {local_dir}")
 
+    def notify(stage: str, **fields: Any) -> None:
+        if progress is not None:
+            progress({"stage": stage, **fields})
+
+    notify("scanning_directories")
     location = parse_sftp_url(config.remote_url)
     directories = _list_remote_entries(
         location,
         location.path,
         entry_type="directory",
+        **({"on_wait": lambda: notify("scanning_directories")} if progress else {}),
     )
     latest_directory = _select_latest(directories)
     if latest_directory is None:
-        raise RemoteFileSyncError(
-            f"No subdirectories found in remote path: {config.remote_url}"
-        )
+        raise RemoteFileSyncError(f"No subdirectories found in remote path: {config.remote_url}")
     print(f"[remote_file_sync] Latest remote directory: {latest_directory.path}")
 
+    notify("scanning_files", remote_path=latest_directory.path)
     files = _list_remote_entries(
         location,
         latest_directory.path,
         entry_type="file",
+        **({"on_wait": lambda: notify("scanning_files")} if progress else {}),
     )
-    matching_files = [
-        entry for entry in files if fnmatch.fnmatchcase(entry.name, config.file_pattern)
-    ]
+    matching_files = [entry for entry in files if fnmatch.fnmatchcase(entry.name, config.file_pattern)]
     latest_file = _select_latest(matching_files)
     if latest_file is None:
-        raise RemoteFileSyncError(
-            f"No files matching {config.file_pattern!r} found in: {latest_directory.path}"
-        )
+        raise RemoteFileSyncError(f"No files matching {config.file_pattern!r} found in: {latest_directory.path}")
     print(f"[remote_file_sync] Latest matching file: {latest_file.path}")
 
     destination = local_dir / latest_file.name
-    if os.path.lexists(destination):
+    notify("selected", remote_path=latest_file.path, local_path=str(destination), total=latest_file.size)
+    if not overwrite and os.path.lexists(destination):
         print(f"[remote_file_sync] Skipped existing local file: {destination}")
+        notify("skipped")
         return False
 
-    copied = _download_without_overwrite(location, latest_file.path, destination)
+    if overwrite or progress is not None:
+        copied = _download_with_progress(location, latest_file, destination, overwrite=overwrite, progress=progress)
+    else:
+        copied = _download_without_overwrite(location, latest_file.path, destination)
     if copied:
         print(f"[remote_file_sync] Copied to: {destination}")
     else:
         print(f"[remote_file_sync] Skipped existing local file: {destination}")
+    notify(
+        "completed" if copied else "skipped", downloaded=latest_file.size if copied else 0, percent=100 if copied else 0
+    )
     return copied
-
-
-def main() -> int:
-    try:
-        sync_latest_remote_file(RemoteFileSyncConfig())
-    except RemoteFileSyncError as exc:
-        print(f"[remote_file_sync] Error: {exc}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

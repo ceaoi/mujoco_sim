@@ -1,75 +1,64 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Convert a URDF file to MuJoCo MJCF XML.
 
-Version: mesh-path-fix-keep-visual-auto-motor-required-base-wrap-freejoint-default-classes-expanded-attrs-light-floor-relative-output-v4-compatible-2026-09-08
-
-Usage:
-    python urdf2xml.py --path=/path/to/robot.urdf --base=base_link
-
-Default output:
-    /path/to/robot.xml
-
-Dependencies:
-    pip install mujoco
+Configure conversions in the independent urdf2xml_web.py service.
 
 Path handling policy:
     - Mesh paths are resolved before MuJoCo compiles the URDF.
     - The script first searches `meshes/` in the same folder as the URDF.
     - Then it searches `../meshes/`, i.e. a meshes folder in the parent folder.
-    - package:// paths are also supported through auto package discovery and --package-map.
+    - package:// paths are also supported through auto package discovery and package mapping.
     - The temporary URDF uses absolute mesh paths, so relative paths will not break after
       the URDF is copied into /tmp.
     - The final MJCF stores mesh paths relative to the output XML directory, so the
       generated model does not retain machine-specific absolute paths.
     - By default, MuJoCo URDF visual meshes are preserved by injecting
       <mujoco><compiler discardvisual="false"/></mujoco> into the temporary URDF.
-    - The --base argument is required. The generated MJCF body named by --base gets
-      a <freejoint/>. If that body is absent after MuJoCo URDF compilation, the script wraps direct <worldbody> children into a new body with this name.
+    - The base body name is required. The generated MJCF body with that name gets
+      a <freejoint/>. If that body is absent after MuJoCo URDF compilation, the script wraps
+      direct <worldbody> children into a new body with this name.
     - After MJCF export, a robot default-class tree is added:
           robot / motor / visual / collision.
     - Visual mesh geoms are assigned class="visual". Collision geoms are assigned
       class="collision". The class defaults carry the MuJoCo contact, friction,
       density, group, and material settings.
-    - The generated MJCF gets a checker floor material, a non-shadow-casting directional light, and a plane floor in group=0.
+    - The generated MJCF gets a checker floor material, a non-shadow-casting directional light,
+      and a plane floor in group=0.
 """
 
 from __future__ import annotations
 
-import argparse
 import os
 import re
 import shutil
 import sys
 import tempfile
-from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 import xml.etree.ElementTree as ET
-
+from collections.abc import Callable, Iterable
+from pathlib import Path
 
 MESH_EXTENSIONS = {".stl", ".dae", ".obj", ".ply", ".mesh"}
 
 
-def parse_package_map(items: Optional[Iterable[str]]) -> Dict[str, Path]:
-    """Parse --package-map entries like pkg_name=/abs/or/relative/path."""
-    result: Dict[str, Path] = {}
+def parse_package_map(items: Iterable[str] | None) -> dict[str, Path]:
+    """Parse package mapping entries like pkg_name=/abs/or/relative/path."""
+    result: dict[str, Path] = {}
     if not items:
         return result
 
     for item in items:
         if "=" not in item:
-            raise ValueError(f"Invalid --package-map '{item}'. Expected format: package_name=/path/to/package")
+            raise ValueError(f"Invalid package mapping '{item}'. Expected format: package_name=/path/to/package")
         name, path = item.split("=", 1)
         name = name.strip()
         path = path.strip()
         if not name or not path:
-            raise ValueError(f"Invalid --package-map '{item}'. Expected format: package_name=/path/to/package")
+            raise ValueError(f"Invalid package mapping '{item}'. Expected format: package_name=/path/to/package")
         result[name] = Path(path).expanduser().resolve()
     return result
 
 
-def build_auto_package_map(urdf_path: Path, package_roots: Optional[Iterable[str]]) -> Dict[str, Path]:
+def build_auto_package_map(urdf_path: Path, package_roots: Iterable[str] | None) -> dict[str, Path]:
     """
     Build a best-effort package map.
 
@@ -80,9 +69,9 @@ def build_auto_package_map(urdf_path: Path, package_roots: Optional[Iterable[str
       2. Parent directory contains package directories:
             /path/ZB26RD02B-URDF1.1/urdf/robot.urdf
             /path/ZB26RD02B-URDF1.1/meshes/base.STL
-      3. User-specified --package-root directories.
+      3. User-specified package search directories.
     """
-    candidates: List[Path] = []
+    candidates: list[Path] = []
 
     # URDF directory and its parents are common package roots.
     candidates.append(urdf_path.parent)
@@ -92,7 +81,7 @@ def build_auto_package_map(urdf_path: Path, package_roots: Optional[Iterable[str
     if package_roots:
         candidates.extend(Path(p).expanduser().resolve() for p in package_roots)
 
-    package_map: Dict[str, Path] = {}
+    package_map: dict[str, Path] = {}
     for root in candidates:
         if not root.exists() or not root.is_dir():
             continue
@@ -111,7 +100,7 @@ def build_auto_package_map(urdf_path: Path, package_roots: Optional[Iterable[str
     return package_map
 
 
-def _split_package_url(value: str) -> Optional[Tuple[str, str]]:
+def _split_package_url(value: str) -> tuple[str, str] | None:
     """Return (package_name, relative_path) for package:// URLs."""
     if not value.startswith("package://"):
         return None
@@ -140,12 +129,12 @@ def _mesh_tail(path_text: str) -> Path:
         tail_parts = parts[idx + 1 :]
         if tail_parts:
             return Path(*tail_parts)
-    return Path(parts[-1]) if parts else Path(path_text).name # type: ignore
+    return Path(parts[-1]) if parts else Path(path_text).name  # type: ignore
 
 
-def _mesh_search_candidates(raw_value: str, urdf_path: Path, package_map: Dict[str, Path]) -> List[Path]:
+def _mesh_search_candidates(raw_value: str, urdf_path: Path, package_map: dict[str, Path]) -> list[Path]:
     """Generate mesh path candidates in priority order."""
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     urdf_dir = urdf_path.parent
     parent_dir = urdf_dir.parent
 
@@ -182,9 +171,9 @@ def _mesh_search_candidates(raw_value: str, urdf_path: Path, package_map: Dict[s
     return candidates
 
 
-def _dedupe_paths(paths: Iterable[Path]) -> List[Path]:
+def _dedupe_paths(paths: Iterable[Path]) -> list[Path]:
     """Keep path order while removing duplicates."""
-    result: List[Path] = []
+    result: list[Path] = []
     seen = set()
     for path in paths:
         try:
@@ -197,7 +186,9 @@ def _dedupe_paths(paths: Iterable[Path]) -> List[Path]:
     return result
 
 
-def resolve_mesh_filename(raw_value: str, urdf_path: Path, package_map: Dict[str, Path]) -> Tuple[str, bool, List[Path]]:
+def resolve_mesh_filename(
+    raw_value: str, urdf_path: Path, package_map: dict[str, Path]
+) -> tuple[str, bool, list[Path]]:
     """
     Resolve one mesh filename.
 
@@ -261,7 +252,7 @@ def preserve_urdf_visuals(text: str) -> str:
 
 def rewrite_mesh_filenames(
     source_urdf: Path,
-    package_map: Dict[str, Path],
+    package_map: dict[str, Path],
     temp_dir: Path,
     fail_on_missing_mesh: bool = True,
     keep_visuals: bool = True,
@@ -277,9 +268,11 @@ def rewrite_mesh_filenames(
     # URDF mesh file references normally appear as:
     #     <mesh filename="..."/>
     # Some URDFs may also use single quotes, so both are supported.
-    mesh_tag_pattern = re.compile(r"(<mesh\b[^>]*?\bfilename\s*=\s*)(['\"])(.*?)(\2)([^>]*>)", re.IGNORECASE | re.DOTALL)
+    mesh_tag_pattern = re.compile(
+        r"(<mesh\b[^>]*?\bfilename\s*=\s*)(['\"])(.*?)(\2)([^>]*>)", re.IGNORECASE | re.DOTALL
+    )
 
-    missing_meshes: List[Tuple[str, List[Path]]] = []
+    missing_meshes: list[tuple[str, list[Path]]] = []
     rewritten_count = 0
 
     def replace_mesh_filename(match: re.Match[str]) -> str:
@@ -320,7 +313,7 @@ def rewrite_mesh_filenames(
         if fail_on_missing_mesh:
             raise FileNotFoundError(
                 "Mesh path resolution failed. Put meshes in ./meshes or ../meshes relative to the URDF, "
-                "or add --package-map package_name=/path/to/package."
+                "or add package mapping package_name=/path/to/package."
             )
 
     temp_urdf = temp_dir / source_urdf.name
@@ -356,7 +349,7 @@ def relativize_mjcf_mesh_paths(xml_path: Path) -> int:
     return rewritten_count
 
 
-def _version_tuple(version_text: str) -> Tuple[int, int, int]:
+def _version_tuple(version_text: str) -> tuple[int, int, int]:
     """Parse the numeric prefix of a semantic version like 3.3.1 or 3.4.0.dev0."""
     nums = [int(x) for x in re.findall(r"\d+", version_text)[:3]]
     while len(nums) < 3:
@@ -391,14 +384,12 @@ def prepare_urdf_root_for_floating_base(
         raise ValueError(f"Expected URDF root <robot>, got <{root.tag}>")
 
     link_names = {
-        elem.attrib.get("name")
-        for elem in root
-        if _local_tag(elem.tag) == "link" and elem.attrib.get("name")
+        elem.attrib.get("name") for elem in root if _local_tag(elem.tag) == "link" and elem.attrib.get("name")
     }
     if base_body_name not in link_names:
         raise RuntimeError(
             f"URDF has no <link name='{base_body_name}'>. Available links include: "
-            + ", ".join(sorted(link_names)[:20]) # type: ignore
+            + ", ".join(sorted(link_names)[:20])  # type: ignore
         )
 
     child_links = set()
@@ -411,8 +402,8 @@ def prepare_urdf_root_for_floating_base(
 
     if base_body_name in child_links:
         raise RuntimeError(
-            f"--base='{base_body_name}' is not the URDF root link; it already has a parent joint. "
-            "Choose the actual URDF root link as --base."
+            f"Base body '{base_body_name}' is not the URDF root link; it already has a parent joint. "
+            "Choose the actual URDF root link as the base body."
         )
 
     mujoco_ext = next((e for e in root if _local_tag(e.tag) == "mujoco"), None)
@@ -436,9 +427,7 @@ def prepare_urdf_root_for_floating_base(
 
     synthetic_joint = "__mujoco_world_to_base__"
     existing_joint_names = {
-        elem.attrib.get("name")
-        for elem in root
-        if _local_tag(elem.tag) == "joint" and elem.attrib.get("name")
+        elem.attrib.get("name") for elem in root if _local_tag(elem.tag) == "joint" and elem.attrib.get("name")
     }
     suffix = 1
     while synthetic_joint in existing_joint_names:
@@ -452,9 +441,7 @@ def prepare_urdf_root_for_floating_base(
 
     ET.indent(tree, space="  ")
     tree.write(urdf_path, encoding="utf-8", xml_declaration=True)
-    print(
-        f"[OK] Preserved URDF root '{base_body_name}' as an MJCF body via synthetic root '{synthetic_root}'."
-    )
+    print(f"[OK] Preserved URDF root '{base_body_name}' as an MJCF body via synthetic root '{synthetic_root}'.")
     print('[OK] Set URDF compiler fusestatic="false" so the base body cannot be fused into worldbody.')
     if enable_saveinertial:
         print('[OK] Enabled compiler saveinertial="true" so saved MJCF bodies get explicit <inertial> clauses.')
@@ -495,8 +482,8 @@ def promote_base_body_from_synthetic_root(
 
     worldbody = _find_worldbody(root)
 
-    synthetic_root: Optional[ET.Element] = None
-    synthetic_index: Optional[int] = None
+    synthetic_root: ET.Element | None = None
+    synthetic_index: int | None = None
     for idx, child in enumerate(list(worldbody)):
         if _local_tag(child.tag) == "body" and child.attrib.get("name") == synthetic_root_name:
             synthetic_root = child
@@ -525,7 +512,7 @@ def promote_base_body_from_synthetic_root(
             f"{unexpected_transforms}. Refusing to promote the base without composing transforms."
         )
 
-    base_body: Optional[ET.Element] = None
+    base_body: ET.Element | None = None
     for child in list(synthetic_root):
         if _local_tag(child.tag) == "body" and child.attrib.get("name") == base_body_name:
             base_body = child
@@ -533,9 +520,7 @@ def promote_base_body_from_synthetic_root(
 
     if base_body is None:
         direct_body_names = [
-            child.attrib.get("name", "<unnamed>")
-            for child in list(synthetic_root)
-            if _local_tag(child.tag) == "body"
+            child.attrib.get("name", "<unnamed>") for child in list(synthetic_root) if _local_tag(child.tag) == "body"
         ]
         raise RuntimeError(
             f"Base body '{base_body_name}' is not a direct child of synthetic root "
@@ -642,6 +627,7 @@ def validate_final_mass_preservation(
         f"diff={mass_diff:.3e} kg."
     )
 
+
 def format_mjcf_number(value: float) -> str:
     """Format a number for compact MJCF attributes."""
     if float(value).is_integer():
@@ -665,7 +651,9 @@ def _insert_top_level_section(root: ET.Element, section: ET.Element) -> None:
     root.append(section)
 
 
-def _find_or_create_top_level_section(root: ET.Element, section_name: str, insert_before: Optional[set[str]] = None) -> ET.Element:
+def _find_or_create_top_level_section(
+    root: ET.Element, section_name: str, insert_before: set[str] | None = None
+) -> ET.Element:
     """Find or create a top-level MJCF section."""
     for child in root:
         if _local_tag(child.tag) == section_name:
@@ -681,7 +669,7 @@ def _find_or_create_top_level_section(root: ET.Element, section_name: str, inser
     return section
 
 
-def _find_direct_child_by_name(parent: ET.Element, tag_name: str, name: str) -> Optional[ET.Element]:
+def _find_direct_child_by_name(parent: ET.Element, tag_name: str, name: str) -> ET.Element | None:
     """Find a direct child by local tag and exact name attribute."""
     for child in list(parent):
         if _local_tag(child.tag) == tag_name and child.attrib.get("name") == name:
@@ -689,7 +677,7 @@ def _find_direct_child_by_name(parent: ET.Element, tag_name: str, name: str) -> 
     return None
 
 
-def ensure_light_and_floor_in_mjcf(xml_path: Path) -> Tuple[bool, bool, bool, bool]:
+def ensure_light_and_floor_in_mjcf(xml_path: Path) -> tuple[bool, bool, bool, bool]:
     """
     Add or update the default checker floor assets, directional light, and floor plane.
 
@@ -703,7 +691,9 @@ def ensure_light_and_floor_in_mjcf(xml_path: Path) -> Tuple[bool, bool, bool, bo
         raise ValueError(f"Expected MJCF root <mujoco>, got <{root.tag}>")
 
     # Keep assets before worldbody in a conventional MJCF order.
-    asset = _find_or_create_top_level_section(root, "asset", insert_before={"worldbody", "contact", "actuator", "sensor", "keyframe"})
+    asset = _find_or_create_top_level_section(
+        root, "asset", insert_before={"worldbody", "contact", "actuator", "sensor", "keyframe"}
+    )
 
     texture = _find_direct_child_by_name(asset, "texture", "texplane")
     texture_created = texture is None
@@ -784,8 +774,7 @@ def ensure_light_and_floor_in_mjcf(xml_path: Path) -> Tuple[bool, bool, bool, bo
     return texture_created, material_created, light_created, floor_created
 
 
-
-def _find_or_create_direct_default(parent: ET.Element, class_name: Optional[str] = None) -> ET.Element:
+def _find_or_create_direct_default(parent: ET.Element, class_name: str | None = None) -> ET.Element:
     """Find or create a direct <default> child, optionally by class name."""
     for child in list(parent):
         if _local_tag(child.tag) != "default":
@@ -879,7 +868,9 @@ def ensure_robot_default_classes_in_mjcf(xml_path: Path) -> None:
 
     # Material definitions used by the default classes. Plane material is handled by
     # ensure_light_and_floor_in_mjcf().
-    asset = _find_or_create_top_level_section(root, "asset", insert_before={"worldbody", "contact", "actuator", "sensor", "keyframe"})
+    asset = _find_or_create_top_level_section(
+        root, "asset", insert_before={"worldbody", "contact", "actuator", "sensor", "keyframe"}
+    )
 
     default_material = _find_direct_child_by_name(asset, "material", "default_material")
     if default_material is None:
@@ -909,8 +900,7 @@ def ensure_robot_default_classes_in_mjcf(xml_path: Path) -> None:
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
 
-
-def _find_body_by_name(root: ET.Element, body_name: str) -> Optional[ET.Element]:
+def _find_body_by_name(root: ET.Element, body_name: str) -> ET.Element | None:
     """Find an MJCF <body> by exact name."""
     for body in root.iter():
         if _local_tag(body.tag) == "body" and body.attrib.get("name") == body_name:
@@ -918,9 +908,9 @@ def _find_body_by_name(root: ET.Element, body_name: str) -> Optional[ET.Element]
     return None
 
 
-def _collect_body_names(root: ET.Element, limit: int = 80) -> List[str]:
+def _collect_body_names(root: ET.Element, limit: int = 80) -> list[str]:
     """Collect body names for readable error messages."""
-    names: List[str] = []
+    names: list[str] = []
     for body in root.iter():
         if _local_tag(body.tag) != "body":
             continue
@@ -986,10 +976,10 @@ def _wrap_worldbody_children_as_base(worldbody: ET.Element, base_body_name: str)
 
 def add_freejoint_to_base_body(xml_path: Path, base_body_name: str) -> bool:
     """
-    Add <freejoint/> using the user-specified --base name.
+    Add <freejoint/> using the user-specified base body name.
 
     Policy:
-      - <body name=--base> must already exist in the exported MJCF.
+      - the named base body must already exist in the exported MJCF.
       - Insert <freejoint/> into that body.
       - If the body is absent, fail instead of wrapping <worldbody> after compilation.
 
@@ -1000,7 +990,7 @@ def add_freejoint_to_base_body(xml_path: Path, base_body_name: str) -> bool:
     """
     xml_path = xml_path.expanduser().resolve()
     if not base_body_name or not base_body_name.strip():
-        raise ValueError("--base must be a non-empty base body name, e.g. --base=base_link")
+        raise ValueError("Base body name must be non-empty, e.g. base_link")
     base_body_name = base_body_name.strip()
 
     tree = ET.parse(xml_path)
@@ -1012,7 +1002,7 @@ def add_freejoint_to_base_body(xml_path: Path, base_body_name: str) -> bool:
         print("[INFO] XML already contains a freejoint/free joint. Skip adding another one.")
         return False
 
-    worldbody = _find_worldbody(root)
+    _find_worldbody(root)
     target_body = _find_body_by_name(root, base_body_name)
 
     if target_body is None:
@@ -1084,7 +1074,7 @@ def _geom_looks_visual(elem: ET.Element) -> bool:
     return any("visual" in item.lower() for item in text_fields)
 
 
-def assign_geom_classes_to_mjcf(xml_path: Path) -> Tuple[int, int]:
+def assign_geom_classes_to_mjcf(xml_path: Path) -> tuple[int, int]:
     """
     Assign visual/collision parameters to generated MJCF geoms.
 
@@ -1166,6 +1156,7 @@ def assign_geom_classes_to_mjcf(xml_path: Path) -> Tuple[int, int]:
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
     return visual_count, collision_count
 
+
 def add_motor_actuators_to_mjcf(
     xml_path: Path,
     force_limit: float = 99.0,
@@ -1205,7 +1196,7 @@ def add_motor_actuators_to_mjcf(
         if joint_name:
             already_actuated_joints.add(joint_name)
 
-    scalar_joint_names: List[str] = []
+    scalar_joint_names: list[str] = []
     seen = set()
     for joint in root.iter():
         if _local_tag(joint.tag) != "joint":
@@ -1246,12 +1237,13 @@ def add_motor_actuators_to_mjcf(
     tree.write(xml_path, encoding="utf-8", xml_declaration=True)
     return added
 
+
 def convert_urdf_to_mjcf(
     urdf_path: Path,
     output_path: Path,
     fix_mesh_paths: bool,
-    package_roots: Optional[Iterable[str]],
-    package_map_items: Optional[Iterable[str]],
+    package_roots: Iterable[str] | None,
+    package_map_items: Iterable[str] | None,
     keep_temp: bool,
     overwrite: bool,
     allow_missing_meshes: bool,
@@ -1259,14 +1251,16 @@ def convert_urdf_to_mjcf(
     add_motor_actuators: bool,
     motor_force_limit: float,
     base_body_name: str,
+    *,
+    progress: Callable[[str], None] | None = None,
+    work_dir: Path | None = None,
 ) -> None:
     """Load URDF with MuJoCo and save compiled MJCF XML."""
     try:
         import mujoco
     except ImportError as exc:
         raise RuntimeError(
-            "Python package 'mujoco' is not installed. Install it first:\n"
-            "    pip install mujoco"
+            "Python package 'mujoco' is not installed. Install it first:\n    pip install mujoco"
         ) from exc
 
     urdf_path = urdf_path.expanduser().resolve()
@@ -1277,18 +1271,20 @@ def convert_urdf_to_mjcf(
     if urdf_path.suffix.lower() != ".urdf":
         print(f"[WARN] Input file does not end with .urdf: {urdf_path}", file=sys.stderr)
     if output_path.exists() and not overwrite:
-        raise FileExistsError(
-            f"Output already exists: {output_path}\n"
-            f"Use --overwrite to replace it."
-        )
+        raise FileExistsError(f"Output already exists: {output_path}\nEnable overwrite to replace it.")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    temp_dir_obj = tempfile.TemporaryDirectory(prefix="urdf2xml_")
+    temp_dir_obj = tempfile.TemporaryDirectory(prefix="urdf2xml_", dir=work_dir)
     temp_dir = Path(temp_dir_obj.name)
     compile_path = urdf_path
 
+    def report(stage: str) -> None:
+        if progress is not None:
+            progress(stage)
+
     try:
+        report("resolving_meshes")
         if fix_mesh_paths:
             package_map = build_auto_package_map(urdf_path, package_roots)
             package_map.update(parse_package_map(package_map_items))
@@ -1301,7 +1297,9 @@ def convert_urdf_to_mjcf(
             )
         elif keep_visuals:
             temp_urdf = temp_dir / urdf_path.name
-            temp_urdf.write_text(preserve_urdf_visuals(urdf_path.read_text(encoding="utf-8", errors="ignore")), encoding="utf-8")
+            temp_urdf.write_text(
+                preserve_urdf_visuals(urdf_path.read_text(encoding="utf-8", errors="ignore")), encoding="utf-8"
+            )
             compile_path = temp_urdf
             print('[INFO] Keeping URDF visual meshes: injected/updated <compiler discardvisual="false"/>.')
 
@@ -1326,6 +1324,7 @@ def convert_urdf_to_mjcf(
         print(f"[INFO] Loading URDF: {urdf_path}")
         print(f"[INFO] Using prepared temporary URDF: {compile_path}")
 
+        report("compiling")
         model = mujoco.MjModel.from_xml_path(str(compile_path))
         expected_total_mass = float(sum(model.body_mass))
         print(f"[INFO] Compiled robot total mass before MJCF post-processing: {expected_total_mass:.9g}")
@@ -1336,11 +1335,9 @@ def convert_urdf_to_mjcf(
         mujoco.mj_saveLastXML(str(output_path), model)
         print(f"[OK] Saved MJCF XML: {output_path}")
 
+        report("postprocessing")
         relative_mesh_count = relativize_mjcf_mesh_paths(output_path)
-        print(
-            f"[OK] Rewrote {relative_mesh_count} final MJCF mesh path(s) "
-            "relative to the output XML directory."
-        )
+        print(f"[OK] Rewrote {relative_mesh_count} final MJCF mesh path(s) relative to the output XML directory.")
 
         # The synthetic URDF root was only needed during compilation to preserve
         # base_link as a real body with inertia.  Remove that temporary MJCF wrapper
@@ -1384,6 +1381,7 @@ def convert_urdf_to_mjcf(
                 "Please edit the generated XML manually if your robot needs different torque limits."
             )
 
+        report("validating")
         validate_final_mass_preservation(
             mujoco,
             output_path,
@@ -1398,106 +1396,3 @@ def convert_urdf_to_mjcf(
 
     finally:
         temp_dir_obj.cleanup()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Convert URDF to MuJoCo MJCF XML using MuJoCo's official Python API."
-    )
-    parser.add_argument(
-        "--path",
-        required=True,
-        help="Path to the input .urdf file.",
-    )
-    parser.add_argument(
-        "--base",
-        required=True,
-        help="Required MJCF body name to receive <freejoint/>, e.g. --base=base_link.",
-    )
-    parser.add_argument(
-        "--output",
-        default=None,
-        help="Optional output .xml path. Default: same folder and same basename as the URDF.",
-    )
-    parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="Overwrite output XML if it already exists.",
-    )
-    parser.add_argument(
-        "--no-mesh-fix",
-        action="store_true",
-        help="Do not rewrite mesh filename paths before compiling.",
-    )
-    parser.add_argument(
-        "--no-package-fix",
-        action="store_true",
-        help="Deprecated alias of --no-mesh-fix. Kept for compatibility with the old script.",
-    )
-    parser.add_argument(
-        "--package-root",
-        action="append",
-        default=None,
-        help="Directory containing ROS package folders. Can be used multiple times.",
-    )
-    parser.add_argument(
-        "--package-map",
-        action="append",
-        default=None,
-        help="Explicit package path mapping, e.g. --package-map ZB26RD02B-URDF1.1=/home/user/ZB26RD02B-URDF1.1 . Can be used multiple times.",
-    )
-    parser.add_argument(
-        "--keep-temp",
-        action="store_true",
-        help="Also save the temporary URDF with resolved mesh paths next to the output XML.",
-    )
-    parser.add_argument(
-        "--allow-missing-meshes",
-        action="store_true",
-        help="Continue to MuJoCo compile even if some mesh files cannot be resolved.",
-    )
-    parser.add_argument(
-        "--discard-visual",
-        action="store_true",
-        help="Use MuJoCo's URDF default and discard pure visual meshes. By default this script keeps visuals.",
-    )
-    parser.add_argument(
-        "--no-actuator",
-        action="store_true",
-        help="Do not add default motor actuators after URDF conversion.",
-    )
-    parser.add_argument(
-        "--motor-force-limit",
-        type=float,
-        default=99.0,
-        help="Absolute ctrlrange/forcerange limit for generated motor actuators. Default: 99.",
-    )
-
-    args = parser.parse_args()
-
-    urdf_path = Path(args.path)
-    output_path = Path(args.output) if args.output else urdf_path.expanduser().resolve().with_suffix(".xml")
-
-    try:
-        convert_urdf_to_mjcf(
-            urdf_path=urdf_path,
-            output_path=output_path,
-            fix_mesh_paths=not (args.no_mesh_fix or args.no_package_fix),
-            package_roots=args.package_root,
-            package_map_items=args.package_map,
-            keep_temp=args.keep_temp,
-            overwrite=args.overwrite,
-            allow_missing_meshes=args.allow_missing_meshes,
-            keep_visuals=not args.discard_visual,
-            add_motor_actuators=not args.no_actuator,
-            motor_force_limit=args.motor_force_limit,
-            base_body_name=args.base,
-        )
-        return 0
-    except Exception as exc:
-        print(f"[ERROR] {exc}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

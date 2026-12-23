@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>URDF → MJCF 转换</title>
+<style>
+:root { font-family: system-ui, sans-serif; color: #dce5f3; background: #101724; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { max-width: 1050px; margin: 0 auto; padding: 40px 24px; }
+h1 { font-size: 30px; margin: 12px 0; } h2 { font-size: 19px; margin: 0 0 22px; }
+.eyebrow { color: #65ddbe; font-size: 12px; letter-spacing: 2px; }
+.subtle { color: #9baac0; font-size: 14px; line-height: 1.8; }
+.card { background: #192334; border: 1px solid #2d3b50; border-radius: 16px; padding: 26px; margin-top: 24px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; }
+label { display: block; font-size: 14px; color: #b6c5d9; margin-bottom: 9px; }
+input:not([type=checkbox]) { width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #3d4e66; background: #101a29; color: #eef4ff; font: inherit; min-width: 0; }
+button { padding: 10px 15px; border-radius: 8px; border: 1px solid #41536d; background: #23334b; color: #e4ecf8; cursor: pointer; font: inherit; white-space: nowrap; }
+button:hover { border-color: #65ddbe; } button:disabled { opacity: .45; cursor: default; }
+.primary { background: #65ddbe; color: #10271f; border-color: #65ddbe; font-weight: 650; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.row input { flex: 1; } .wrap { flex-wrap: wrap; } .spread { justify-content: space-between; }
+.check { margin: 0; display: flex; align-items: center; gap: 8px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: #65ddbe; }
+.full { grid-column: 1 / -1; } details { margin: 24px 0; } summary { cursor: pointer; color: #b6c5d9; margin-bottom: 20px; }
+.field { margin-top: 20px; } .mapping input:first-child { max-width: 180px; }
+#stage { font-size: 20px; } #result { white-space: pre-wrap; overflow-wrap: anywhere; }
+.error { color: #ffb1af; white-space: pre-wrap; overflow-wrap: anywhere; }
+#logs { max-height: 420px; overflow: auto; padding: 16px; background: #101a29; border-radius: 8px; font: 13px/1.7 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#logs:empty { display: none; } #dropped { color: #ffcf91; font-size: 13px; }
+#indicator { display: none; width: 12px; height: 12px; border-radius: 50%; background: #65ddbe; margin-right: 8px; }
+#indicator.running { display: inline-block; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+dialog { width: min(800px, 94vw); border: 1px solid #41536d; border-radius: 14px; background: #192334; padding: 24px; }
+dialog::backdrop { background: #0009; } #entries { margin: 16px 0; max-height: 45vh; overflow-y: auto; }
+.entry { display: block; text-align: left; width: 100%; margin: 5px 0; overflow-wrap: anywhere; white-space: normal; }
+footer { margin-top: 22px; color: #7f91ab; font-size: 12px; line-height: 1.8; }
+@media(max-width: 640px) { body { padding: 24px 14px; } .card { padding: 18px; } .grid { grid-template-columns: 1fr; } .mapping { flex-wrap: wrap; } .mapping input:first-child { max-width: none; } }
+</style>
+</head>
+<body>
+<header>
+<span class="eyebrow">LOCAL WORKSPACE / MUJOCO</span>
+<h1>URDF → MJCF 转换</h1>
+<p class="subtle">选择本机 URDF，配置转换选项，查看转换阶段与日志。表单不会保存。</p>
+</header>
+<p id="notice" class="error" role="alert"></p>
+<form id="conversion" class="card">
+<h2>转换配置</h2>
+<fieldset id="settings" disabled style="border:0;padding:0;margin:0;min-width:0">
+<div class="grid">
+<div class="full">
+<label for="urdf_path">输入 URDF *</label>
+<div class="row"><input id="urdf_path" placeholder="/path/to/robot.urdf" required><button type="button" id="browseUrdf">浏览文件</button></div>
+</div>
+<div>
+<label for="base_body_name">浮动基座名称 *</label>
+<input id="base_body_name" placeholder="例如 base_link" required>
+</div>
+<div>
+<label class="check" style="margin-top:30px"><input id="overwrite" type="checkbox">覆盖已有 XML</label>
+</div>
+<div class="full">
+<label for="output_path">输出 XML（留空时使用 URDF 同目录、同名 .xml）</label>
+<div class="row"><input id="output_path" placeholder="自动生成"><button type="button" id="browseOutput">选择目录</button></div>
+<p id="outputHint" class="subtle"></p>
+</div>
+</div>
+<details>
+<summary>高级设置</summary>
+<div class="grid">
+<label class="check"><input id="fix_mesh_paths" type="checkbox" checked>修复 mesh 路径</label>
+<label class="check"><input id="keep_visuals" type="checkbox" checked>保留视觉模型</label>
+<label class="check"><input id="add_motor_actuators" type="checkbox" checked>自动添加 motor</label>
+<div><label for="motor_force_limit">motor 力矩上限</label><input id="motor_force_limit" type="number" value="99" min="0.000001" step="any" required></div>
+<label class="check"><input id="keep_temp" type="checkbox">保留中间 URDF</label>
+<label class="check"><input id="allow_missing_meshes" type="checkbox">允许缺失 mesh，继续尝试编译</label>
+</div>
+<div class="field"><label>Package 搜索目录</label><div id="roots"></div><button id="addRoot" type="button">新增搜索目录</button></div>
+<div class="field"><label>Package 路径映射（优先于自动搜索）</label><div id="maps"></div><button id="addMap" type="button">新增映射</button></div>
+</details>
+</fieldset>
+<div class="row spread wrap"><span class="subtle">最终校验成功后才发布 XML</span><button id="convert" class="primary" type="submit" disabled>开始转换</button></div>
+</form>
+<section class="card" aria-live="polite">
+<h2>任务状态</h2><div><span id="indicator"></span><span id="stage">等待转换</span></div>
+<p id="result" class="subtle"></p><p id="error" class="error" role="alert"></p><p id="dropped"></p><pre id="logs" tabindex="0" aria-label="转换日志"></pre>
+</section>
+<footer>仅操作运行服务的机器上的文件。目录浏览按需加载，空闲时不扫描目录或启动转换。<br>保留中间 URDF 时，文件名为输出名称加 _resolved_mesh_paths.urdf。</footer>
+<dialog id="browser">
+<h2 id="browserTitle">选择 URDF</h2>
+<form id="browseForm" class="row"><input id="directory" aria-label="目录路径" required><button>前往</button></form>
+<div class="row"><button id="parent" type="button">上级目录</button></div>
+<p id="browseError" class="error" role="alert"></p><div id="entries"></div>
+<div class="row spread"><button id="closeBrowser" type="button">取消</button><button id="selectDirectory" class="primary" type="button">选择当前目录</button></div>
+</dialog>
+<script>
+
+
+'use strict';
+const $ = id => document.getElementById(id);
+let defaults, browseRoot, browseMode, directoryState, choose, browseRequest = 0, events = null,
+                                                              task = null, submitting = false;
+const stages = {
+  starting: '准备转换',
+  resolving_meshes: '解析 mesh 路径并准备 URDF',
+  compiling: 'MuJoCo 编译',
+  postprocessing: '处理浮动基座、视觉、碰撞和 motor',
+  validating: '校验最终模型质量',
+  publishing: '发布转换结果',
+  completed: '转换完成',
+  failed: '转换失败'
+};
+async function api(url, data) {
+  const response = await fetch(url, data === undefined ? {} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function parentOf(path) {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) || '/' : browseRoot;
+}
+function automaticOutput() {
+  const source = $('urdf_path').value;
+  const slash = source.lastIndexOf('/'), dot = source.lastIndexOf('.');
+  return source ? (dot > slash ? source.slice(0, dot) : source) + '.xml' : '';
+}
+function outputHint() {
+  $('outputHint').textContent = $('output_path').value || automaticOutput() ?
+      '输出：' + ($('output_path').value || automaticOutput()) :
+      '';
+}
+$('urdf_path').oninput = outputHint;
+$('output_path').oninput = outputHint;
+async function loadDirectory(path) {
+  const requestId = ++browseRequest;
+  try {
+    const result = await api('/api/browse?' + new URLSearchParams({path, mode: browseMode}));
+    if (requestId !== browseRequest) return;
+    directoryState = result;
+    $('directory').value = result.path;
+    $('browseError').textContent = '';
+    $('entries').replaceChildren();
+    for (const entry of result.entries) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'entry';
+      button.textContent = (entry.directory ? '目录  ' : 'URDF  ') + entry.name;
+      button.onclick = entry.directory ? () => loadDirectory(entry.path) : () => {
+        choose(entry.path);
+        $('browser').close();
+      };
+      $('entries').append(button);
+    }
+    if (!result.entries.length) $('entries').textContent = '当前目录没有可选择的项目';
+    $('selectDirectory').disabled = false;
+  } catch (error) {
+    if (requestId !== browseRequest) return;
+    $('browseError').textContent = error.message;
+    // Do not let a failed navigation select the previously displayed directory.
+    directoryState = null;
+    $('entries').replaceChildren();
+    $('selectDirectory').disabled = true;
+  }
+}
+function browse(mode, value, callback) {
+  browseMode = mode;
+  choose = callback;
+  directoryState = null;
+  $('browserTitle').textContent = mode === 'urdf' ? '选择本机 URDF' : '选择本机目录';
+  $('selectDirectory').hidden = mode === 'urdf';
+  $('selectDirectory').disabled = true;
+  $('entries').replaceChildren();
+  $('browseError').textContent = '';
+  $('directory').value = value || browseRoot;
+  $('browser').showModal();
+  loadDirectory(value || browseRoot);
+}
+$('browseForm').onsubmit = e => {
+  e.preventDefault();
+  loadDirectory($('directory').value);
+};
+$('parent').onclick = () => loadDirectory(directoryState?.parent || parentOf($('directory').value));
+$('closeBrowser').onclick = () => $('browser').close();
+$('selectDirectory').onclick = () => {
+  if (directoryState) {
+    choose(directoryState.path);
+    $('browser').close();
+  }
+};
+$('browseUrdf').onclick = () =>
+    browse('urdf', $('urdf_path').value ? parentOf($('urdf_path').value) : browseRoot, path => {
+      $('urdf_path').value = path;
+      outputHint();
+    });
+$('browseOutput').onclick = () =>
+    browse('directory', parentOf($('output_path').value || automaticOutput()), path => {
+      const name = ($('output_path').value || automaticOutput()).split('/').pop() || 'robot.xml';
+      $('output_path').value = path.replace(/\/$/, '') + '/' + name;
+      outputHint();
+    });
+function addPathRow(mapping) {
+  const row = document.createElement('div');
+  row.className = 'row' + (mapping ? ' mapping' : '');
+  if (mapping) {
+    const name = document.createElement('input');
+    name.placeholder = '包名';
+    name.required = true;
+    name.setAttribute('aria-label', 'Package 包名');
+    name.className = 'packageName';
+    row.append(name);
+  }
+  const input = document.createElement('input');
+  input.placeholder = '/path/to/package';
+  input.required = true;
+  input.setAttribute('aria-label', mapping ? 'Package 映射目录' : 'Package 搜索目录');
+  input.className = 'packagePath';
+  const select = document.createElement('button');
+  select.type = 'button';
+  select.textContent = '浏览';
+  select.onclick = () => browse('directory', input.value || browseRoot, path => {
+    input.value = path;
+  });
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = '删除';
+  remove.onclick = () => row.remove();
+  row.append(input, select, remove);
+  $(mapping ? 'maps' : 'roots').append(row);
+}
+$('addRoot').onclick = () => addPathRow(false);
+$('addMap').onclick = () => addPathRow(true);
+function formData() {
+  const result = {};
+  for (const [key, value] of Object.entries(defaults)) {
+    if (Array.isArray(value)) continue;
+    result[key] = typeof value === 'boolean' ? $(key).checked :
+        typeof value === 'number'            ? Number($(key).value) :
+                                               $(key).value;
+  }
+  result.package_roots = [...$('roots').querySelectorAll('.packagePath')].map(input => input.value);
+  result.package_map_items = [...$('maps').children].map(
+      row =>
+          row.querySelector('.packageName').value + '=' + row.querySelector('.packagePath').value);
+  return result;
+}
+function controls() {
+  const busy = submitting || task?.status === 'running';
+  $('convert').disabled = !defaults || busy;
+  $('settings').disabled = busy;
+}
+function renderTask(current) {
+  task = current;
+  controls();
+  $('indicator').className = current?.status === 'running' ? 'running' : '';
+  if (!current) return;
+  $('stage').textContent = stages[current.stage] || current.stage;
+  $('result').textContent = '输入：' + current.urdf_path + '\n输出：' + current.output_path;
+  $('error').textContent = current.error || '';
+  const logs = $('logs'), nearBottom = logs.scrollHeight - logs.scrollTop - logs.clientHeight < 50;
+  logs.textContent = current.logs.join('\n');
+  if (nearBottom) logs.scrollTop = logs.scrollHeight;
+  $('dropped').textContent =
+      current.dropped_logs ? `仅显示最近 2000 行，已省略 ${current.dropped_logs} 行日志` : '';
+}
+function subscribe() {
+  events?.close();
+  events = new EventSource('/api/events');
+  events.onmessage = e => {
+    const current = JSON.parse(e.data);
+    renderTask(current);
+    if (!current || current.status !== 'running') {
+      events.close();
+      events = null;
+    }
+  };
+  events.onerror = () => {
+    events?.close();
+    events = null;
+    $('notice').textContent = '进度连接中断，请刷新页面重新获取任务状态。';
+  };
+}
+$('conversion').onsubmit = async e => {
+  e.preventDefault();
+  submitting = true;
+  controls();
+  $('notice').textContent = '';
+  try {
+    renderTask(await api('/api/task', formData()));
+    subscribe();
+  } catch (error) {
+    $('notice').textContent = error.message;
+  } finally {
+    submitting = false;
+    controls();
+  }
+};
+(async () => {
+  try {
+    const [initial, current] = await Promise.all([api('/api/defaults'), api('/api/task')]);
+    defaults = initial.form;
+    browseRoot = initial.browse_root;
+    for (const [key, value] of Object.entries(defaults)) {
+      if (Array.isArray(value)) continue;
+      if (typeof value === 'boolean')
+        $(key).checked = value;
+      else
+        $(key).value = value;
+    }
+    outputHint();
+    renderTask(current);
+    if (current?.status === 'running') subscribe();
+  } catch (error) {
+    $('notice').textContent = error.message;
+  }
+})();
+</script>
+</body>
+</html>
