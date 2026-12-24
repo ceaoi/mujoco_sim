@@ -10,8 +10,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from mujoco_sim.tools import pull_file_web as web
 from mujoco_sim.tools import remote_file_sync as sync
+from mujoco_sim.tools import rsync_web as web
 from mujoco_sim.tools.remote_file_sync import RemoteFileSyncConfig
 
 
@@ -39,6 +39,8 @@ def test_config_initializes_from_repository_json_and_roundtrips(app):
     other["id"] = "other"
     for index, path in enumerate(other["paths"]):
         path["id"] = f"other-path-{index}"
+    for index, path in enumerate(other["sync_paths"]):
+        path["id"] = f"other-sync-{index}"
     draft["hosts"].append(other)
     app.save(draft)
     assert web.App(app.config_path).config == draft
@@ -47,7 +49,7 @@ def test_config_initializes_from_repository_json_and_roundtrips(app):
     draft["hosts"].pop()
     app.save(draft)
     app.save({"hosts": []})
-    assert web.App(app.config_path).config == {"hosts": []}
+    assert web.App(app.config_path).config == web.normalize_config({"hosts": []})
 
 
 def test_invalid_config_is_not_reset(app):
@@ -410,3 +412,50 @@ def test_web_script_entry_point_help(monkeypatch, capsys):
     assert result.value.code == 0
     assert "--config" in capsys.readouterr().out
     assert not web.Path(web.__file__).with_name("pull_file.py").exists()
+
+
+def test_http_sync_progress_and_mutex(app, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def stream(command, progress):
+        calls.append(command)
+        progress({"log": "sending files", "percent": 25, "progress_text": "1.00K 25%"})
+        entered.set()
+        assert release.wait(3)
+        progress({"log": "sent", "percent": 100, "progress_text": "4.00K 100%"})
+
+    monkeypatch.setattr(web, "run_rsync", stream)
+    host = app.config["hosts"][0]
+    request = {
+        "mode": "sync",
+        "host_id": host["id"],
+        "path_ids": [path["id"] for path in host["sync_paths"][:2]],
+        "dry_run": True,
+    }
+    with serving(app) as server:
+        try:
+            assert http_request(server, "POST", "/api/task", request)[0] == 202
+            assert entered.wait(2)
+            assert http_request(server, "POST", "/api/task", request_for(app))[0] == 409
+            current = json.loads(http_request(server, "GET", "/api/task")[1])
+            assert current["mode"] == "sync"
+            assert current["dry_run"] is True
+            assert current["percent"] == 25
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            connection.request("GET", "/api/events")
+            response = connection.getresponse()
+            first = json.loads(response.readline().decode().removeprefix("data: "))
+            assert first["status"] == "running"
+            release.set()
+            remaining = response.read().decode()
+            assert '"status": "completed"' in remaining
+            connection.close()
+            app.thread.join(3)
+            assert app.task["completed_paths"] == 2
+            assert len(calls) == 2
+            assert all("--dry-run" in command for command in calls)
+            assert all(item["status"] == "completed" for item in app.task["items"])
+            assert "sending files" in app.task["logs"]
+        finally:
+            release.set()

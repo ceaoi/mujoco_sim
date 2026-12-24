@@ -20,6 +20,32 @@
           "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_student/100_model",
           "file_pattern": "model_*.pt"
         }
+      ],
+      "sync_paths": [
+        {
+          "id": "l40-sync-0",
+          "name": "proj/abt_zg",
+          "local_path": "/home/chensj/proj/isaac_ws/proj/abt_zg",
+          "remote_path": "/data/chensj/isaac_ws/proj/abt_zg"
+        },
+        {
+          "id": "l40-sync-1",
+          "name": "proj/velocity_zg",
+          "local_path": "/home/chensj/proj/isaac_ws/proj/velocity_zg",
+          "remote_path": "/data/chensj/isaac_ws/proj/velocity_zg"
+        },
+        {
+          "id": "l40-sync-2",
+          "name": "proj/velocity_xg",
+          "local_path": "/home/chensj/proj/isaac_ws/proj/velocity_xg",
+          "remote_path": "/data/chensj/isaac_ws/proj/velocity_xg"
+        },
+        {
+          "id": "l40-sync-3",
+          "name": "wl_locox",
+          "local_path": "/home/chensj/proj/isaac_ws/wl_locox",
+          "remote_path": "/data/chensj/isaac_ws/wl_locox"
+        }
       ]
     },
     {
@@ -47,7 +73,7 @@
           "name": "xg_teacher",
           "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher",
           "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher/100_model",
-          "file_pattern": "model_*.pt"
+          "file_pattern": "model_10000.pt"
         },
         {
           "id": "zb5090-xg_student",
@@ -70,7 +96,28 @@
           "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_upright/100_model",
           "file_pattern": "model_*.pt"
         }
+      ],
+      "sync_paths": [
+        {
+          "id": "zb5090-sync-0",
+          "name": "proj/velocity_xg",
+          "local_path": "/home/chensj/proj/isaac_ws/proj/velocity_xg",
+          "remote_path": "/home/chensj/proj/isaac_ws/proj/velocity_xg"
+        },
+        {
+          "id": "zb5090-sync-1",
+          "name": "wl_locox",
+          "local_path": "/home/chensj/proj/isaac_ws/wl_locox",
+          "remote_path": "/home/chensj/proj/isaac_ws/wl_locox"
+        }
       ]
     }
+  ],
+  "exclude_patterns": [
+    ".git",
+    "build/",
+    ".vscode/",
+    "__pycache__/",
+    "*.egg-info/"
   ]
 }

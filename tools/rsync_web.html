@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>文件同步与模型拉取</title>
+<style>
+
+:root{font-family:system-ui,sans-serif;color:#dce5f3;background:#101724;color-scheme:dark}
+*{box-sizing:border-box}
+body{max-width:960px;margin:0 auto;padding:48px 24px}
+h1{font-size:30px;margin:12px 0}
+h2{font-size:19px;margin:0 0 22px}
+.eyebrow{color:#65ddbe;font-size:12px;letter-spacing:2px}
+.subtle{color:#9baac0;font-size:14px;line-height:1.8}
+.card{background:#192334;border:1px solid #2d3b50;border-radius:16px;padding:26px;margin-top:24px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+label{display:block;font-size:14px;color:#b6c5d9;margin-bottom:10px}
+select,input:not([type=checkbox]){width:100%;padding:12px;border-radius:8px;border:1px solid #3d4e66;background:#101a29;color:#eef4ff;font:inherit}
+button{padding:10px 16px;border-radius:8px;border:1px solid #41536d;background:#23334b;color:#e4ecf8;cursor:pointer;font:inherit}
+button:hover{border-color:#65ddbe}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:#65ddbe;color:#10271f;border-color:#65ddbe;font-weight:650}
+.danger{color:#ffb1af}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.actions{margin-top:26px;justify-content:space-between}
+.check{margin:0;display:flex;align-items:center;gap:8px}
+input[type=checkbox]{width:18px;height:18px;accent-color:#65ddbe}
+#details{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:20px;line-height:1.8;font-size:14px;color:#9baac0}
+progress{width:100%;height:14px;accent-color:#65ddbe;margin:18px 0 8px}
+#stage{font-size:20px}
+#taskMeta{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;color:#9baac0;font-size:14px}
+#error{white-space:pre-wrap;color:#ffb1af;overflow-wrap:anywhere}
+#notice{color:#ffcf91;white-space:pre-wrap;margin-top:20px}
+dialog{width:min(520px,92vw);border:1px solid #41536d;border-radius:14px;background:#192334;padding:28px}
+dialog::backdrop{background:#0009}
+dialog label{margin-top:16px}
+dialog .row{justify-content:flex-end;margin-top:24px}
+footer{margin-top:22px;color:#7f91ab;font-size:12px;line-height:1.8}
+@media(max-width:640px){body{padding:28px 16px}
+.grid{grid-template-columns:1fr}
+.card{padding:20px}
+}
+
+[hidden]{display:none!important}
+nav button[aria-pressed=true]{background:#65ddbe;color:#10271f;border-color:#65ddbe}
+.subtle{white-space:pre-wrap}
+.syncPath{border:1px solid #34445c;border-radius:10px;padding:16px;margin-top:16px}
+.pathDetail{white-space:pre-wrap;overflow-wrap:anywhere;color:#9baac0;font-size:13px;margin:12px 0}
+#syncPaths{margin:20px 0;overflow-wrap:anywhere}
+textarea{width:100%;padding:12px;border-radius:8px;border:1px solid #3d4e66;background:#101a29;color:#eef4ff;font:inherit;resize:vertical}
+.excludePanel{margin-top:24px}summary{cursor:pointer;margin-bottom:16px;color:#b6c5d9}
+#logs{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,monospace;background:#101a29;border-radius:8px;padding:16px}
+#logs:empty{display:none}#items{margin-top:16px}#bytes{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header><span class="eyebrow">LOCAL WORKSPACE / OPENSSH + RSYNC</span>
+<h1>文件同步与模型拉取</h1><p class="subtle">选择主机与路径，按需运行。空闲时不连接远端。</p></header>
+<div id="notice" role="alert"></div>
+<nav class="row" aria-label="功能选择"><button id="pullTab" type="button" aria-pressed="true">最新模型拉取</button><button id="syncTab" type="button" aria-pressed="false">文件同步</button></nav>
+<fieldset id="configControls" disabled style="border:0;padding:0;margin:0;min-width:0">
+<section class="card">
+<h2>SSH 主机</h2><select id="host" aria-label="SSH 主机"></select>
+<div class="row"><button id="addHost">新增主机</button><button id="editHost">编辑主机</button><button id="deleteHost" class="danger">删除主机</button></div>
+</section>
+<section id="pullPanel" class="card">
+<h2>最新模型拉取</h2><label for="path">路径配置</label><select id="path"></select>
+<div class="row"><button id="addPath">新增路径</button><button id="editPath">编辑路径</button><button id="deletePath" class="danger">删除路径</button></div>
+<div id="details"></div>
+<div class="row actions"><label class="check"><input id="overwrite" type="checkbox">覆盖已有文件</label><button id="pull" class="primary">拉取最新文件</button></div>
+<p class="subtle">远端 → 本地：最新一级子目录中的最新匹配文件。</p>
+</section>
+<section id="syncPanel" class="card" hidden>
+<h2>文件同步</h2><p class="subtle">本地 → 远端，覆盖同名文件，保留远端额外文件。目录同步复制目录内容；远端父目录需事先存在。</p>
+<div class="row"><button id="addSync">新增路径</button><button id="selectAll">全选</button><button id="selectNone">取消全选</button><span id="selectedCount" class="subtle"></span></div>
+<div id="syncPaths"></div>
+<details class="excludePanel"><summary>共用忽略规则 · 对所有同步主机和路径生效</summary>
+<label for="excludes">每行一条 rsync exclude 规则，空行不生效</label><textarea id="excludes" rows="6" spellcheck="false"></textarea>
+<div class="row"><button id="saveExcludes">保存忽略规则</button><span id="excludeStatus" class="subtle"></span></div>
+</details>
+<div class="row actions"><label class="check"><input id="dryRun" type="checkbox">仅预览变更（仍会连接远端）</label><button id="sync" class="primary">开始同步</button></div>
+</section>
+</fieldset>
+<section class="card" aria-live="polite">
+<h2>任务进度</h2><div id="stage">等待操作</div><div id="taskMeta"></div><progress id="progress" max="100" value="0"></progress>
+<div id="bytes" class="subtle">点击拉取或同步后显示进度</div><div id="error" role="alert"></div>
+<div id="items"></div><div id="dropped" class="subtle"></div><pre id="logs" tabindex="0" aria-label="同步日志"></pre>
+</section>
+<footer>本地路径位于运行本服务的机器，SSH 使用系统配置、密钥与 agent。<br>切换主机时同步路径默认全部勾选；任务期间的配置编辑仅影响后续任务。</footer>
+<dialog id="hostDialog"><form id="hostForm"><h2 id="hostTitle">主机配置</h2>
+<label>名称<input name="name" required></label><label>SSH 目标<input name="target" placeholder="l40 或 user@host" required></label>
+<label>端口（留空使用 SSH 配置）<input name="port" type="number" min="1" max="65535"></label>
+<div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div></form></dialog>
+<dialog id="pathDialog"><form id="pathForm"><h2 id="pathTitle">模型路径配置</h2>
+<label>名称<input name="name" required></label><label>远端绝对目录<input name="remote_dir" required></label>
+<label>本地绝对目录<input name="local_dir" required></label><label>文件匹配规则<input name="file_pattern" value="model_*.pt" required></label>
+<div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div></form></dialog>
+<dialog id="syncDialog"><form id="syncForm"><h2 id="syncTitle">同步路径配置</h2>
+<label>名称<input name="name" required></label><label>本地源文件或目录（绝对路径）<input name="local_path" required></label>
+<label>远端目标路径（绝对路径）<input name="remote_path" required></label>
+<div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div></form></dialog>
+<script>
+
+'use strict';
+const $ = id => document.getElementById(id);
+let config = {hosts: [], exclude_patterns: []}, task = null, events = null, starting = false,
+    hostEditing = null, pathEditing = null, pathHost = null, syncEditing = null, syncHost = null,
+    selected = new Set();
+const stages = {
+  starting: '准备任务',
+  scanning_directories: '正在扫描远端子目录',
+  scanning_files: '正在查找最新匹配文件',
+  selected: '已选定文件',
+  downloading: '正在下载',
+  syncing: '正在同步',
+  completed: '任务完成',
+  skipped: '已跳过：本地已有同名文件',
+  failed: '任务失败'
+};
+const itemStatuses = {
+  not_started: '未执行',
+  running: '进行中',
+  completed: '完成',
+  failed: '失败'
+};
+async function api(url, data) {
+  const response = await fetch(url, data === undefined ? {} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function report(error) {
+  $('notice').textContent = error.message;
+}
+function chosenHost() {
+  return config.hosts.find(h => h.id === $('host').value);
+}
+function chosenPath() {
+  return chosenHost()?.paths.find(p => p.id === $('path').value);
+}
+function options(select, items, previous, empty) {
+  select.replaceChildren();
+  if (!items.length) {
+    select.add(new Option(empty, ''));
+    return;
+  }
+  for (const item of items) select.add(new Option(item.name, item.id));
+  if (items.some(item => item.id === previous)) select.value = previous;
+}
+function setMode(mode) {
+  $('pullPanel').hidden = mode !== 'pull';
+  $('syncPanel').hidden = mode !== 'sync';
+  $('pullTab').setAttribute('aria-pressed', String(mode === 'pull'));
+  $('syncTab').setAttribute('aria-pressed', String(mode === 'sync'));
+}
+$('pullTab').onclick = () => setMode('pull');
+$('syncTab').onclick = () => setMode('sync');
+function renderHosts(host = $('host').value, path = $('path').value, resetSelection = false) {
+  const oldHost = $('host').value;
+  options($('host'), config.hosts, host, '请先新增主机');
+  options($('path'), chosenHost()?.paths ?? [], path, '请先新增模型路径');
+  if (resetSelection || oldHost !== $('host').value)
+    selected = new Set(chosenHost()?.sync_paths.map(p => p.id) ?? []);
+  renderSyncPaths();
+  renderDetails();
+}
+function renderDetails() {
+  const host = chosenHost(), path = chosenPath();
+  $('details').textContent = path ?
+      `SSH：${host.target}${host.port ? ' · 端口 ' + host.port : ''}\n远端：${
+          path.remote_dir}\n本地：${path.local_dir}\n匹配：${path.file_pattern}` :
+      '';
+  for (const id of ['editHost', 'deleteHost', 'addPath', 'addSync']) $(id).disabled = !host;
+  for (const id of ['editPath', 'deletePath']) $(id).disabled = !path;
+  const busy = starting || task?.status === 'running';
+  $('pull').disabled = !path || busy;
+  const ids = new Set(host?.sync_paths.map(p => p.id) ?? []);
+  const count = [...selected].filter(id => ids.has(id)).length;
+  $('selectedCount').textContent = `已选 ${count} / ${ids.size} 组路径`;
+  $('sync').disabled = !count || busy || excludesDirty();
+  $('selectAll').disabled = !ids.size;
+  $('selectNone').disabled = !ids.size;
+}
+function renderSyncPaths() {
+  $('syncPaths').replaceChildren();
+  const paths = chosenHost()?.sync_paths ?? [];
+  if (!paths.length) {
+    $('syncPaths').textContent = '暂无同步路径，请先新增。';
+    return;
+  }
+  for (const path of paths) {
+    const row = document.createElement('div');
+    row.className = 'syncPath';
+    const label = document.createElement('label');
+    label.className = 'check';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selected.has(path.id);
+    checkbox.onchange = () => {
+      if (checkbox.checked)
+        selected.add(path.id);
+      else
+        selected.delete(path.id);
+      renderDetails();
+    };
+    label.append(checkbox, document.createTextNode(path.name));
+    const detail = document.createElement('div');
+    detail.className = 'pathDetail';
+    detail.textContent = `${path.local_path}\n→ ${path.remote_path}`;
+    const buttons = document.createElement('div');
+    buttons.className = 'row';
+    const edit = document.createElement('button');
+    edit.textContent = '编辑';
+    edit.onclick = () => editSync(path);
+    const remove = document.createElement('button');
+    remove.textContent = '删除';
+    remove.className = 'danger';
+    remove.onclick = () => deleteSync(path);
+    buttons.append(edit, remove);
+    row.append(label, detail, buttons);
+    $('syncPaths').append(row);
+  }
+}
+$('selectAll').onclick = () => {
+  selected = new Set(chosenHost()?.sync_paths.map(p => p.id) ?? []);
+  renderSyncPaths();
+  renderDetails();
+};
+$('selectNone').onclick = () => {
+  selected.clear();
+  renderSyncPaths();
+  renderDetails();
+};
+$('host').onchange = () => {
+  selected = new Set(chosenHost()?.sync_paths.map(p => p.id) ?? []);
+  options($('path'), chosenHost()?.paths ?? [], '', '请先新增模型路径');
+  renderSyncPaths();
+  renderDetails();
+};
+$('path').onchange = renderDetails;
+function excludeLines() {
+  return $('excludes').value.split(/\r?\n/).filter(line => line.trim());
+}
+function excludesDirty() {
+  return JSON.stringify(excludeLines()) !== JSON.stringify(config.exclude_patterns);
+}
+$('excludes').oninput = () => {
+  $('excludeStatus').textContent = excludesDirty() ? '有未保存修改，请先保存后同步' : '';
+  renderDetails();
+};
+$('saveExcludes').onclick = async () => {
+  $('saveExcludes').disabled = true;
+  try {
+    const draft = structuredClone(config);
+    draft.exclude_patterns = excludeLines();
+    await save(draft);
+    $('excludeStatus').textContent = '已保存，所有同步路径共用';
+  } catch (error) {
+    report(error);
+  } finally {
+    $('saveExcludes').disabled = false;
+  }
+};
+async function save(draft, host, path, resetSelection = false) {
+  await api('/api/config', draft);
+  config = draft;
+  renderHosts(host, path, resetSelection);
+  $('notice').textContent = '';
+}
+function editHost(existing) {
+  hostEditing = existing?.id ?? null;
+  const form = $('hostForm');
+  form.elements.name.value = existing?.name ?? '';
+  form.elements.target.value = existing?.target ?? '';
+  form.elements.port.value = existing?.port ?? '';
+  $('hostTitle').textContent = existing ? '编辑主机' : '新增主机';
+  $('hostDialog').showModal();
+}
+$('addHost').onclick = () => editHost();
+$('editHost').onclick = () => editHost(chosenHost());
+$('hostForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target, button = form.querySelector('.primary');
+  button.disabled = true;
+  try {
+    const draft = structuredClone(config), id = hostEditing ?? crypto.randomUUID(),
+          previous = draft.hosts.find(h => h.id === id);
+    const entry = {
+      id,
+      name: form.elements.name.value.trim(),
+      target: form.elements.target.value.trim(),
+      port: form.elements.port.value ? Number(form.elements.port.value) : null,
+      paths: previous?.paths ?? [],
+      sync_paths: previous?.sync_paths ?? []
+    };
+    if (previous)
+      Object.assign(previous, entry);
+    else
+      draft.hosts.push(entry);
+    await save(draft, id);
+    $('hostDialog').close();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+function editPath(existing) {
+  pathHost = chosenHost().id;
+  pathEditing = existing?.id ?? null;
+  for (const key of ['name', 'remote_dir', 'local_dir', 'file_pattern'])
+    $('pathForm').elements[key].value =
+        existing?.[key] ?? (key === 'file_pattern' ? 'model_*.pt' : '');
+  $('pathTitle').textContent = existing ? '编辑模型路径' : '新增模型路径';
+  $('pathDialog').showModal();
+}
+$('addPath').onclick = () => editPath();
+$('editPath').onclick = () => editPath(chosenPath());
+$('pathForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target, button = form.querySelector('.primary');
+  button.disabled = true;
+  try {
+    const draft = structuredClone(config), host = draft.hosts.find(h => h.id === pathHost),
+          id = pathEditing ?? crypto.randomUUID(), entry = {id};
+    for (const key of ['name', 'remote_dir', 'local_dir', 'file_pattern'])
+      entry[key] = form.elements[key].value;
+    const previous = host.paths.find(p => p.id === id);
+    if (previous)
+      Object.assign(previous, entry);
+    else
+      host.paths.push(entry);
+    await save(draft, pathHost, id);
+    $('pathDialog').close();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+function editSync(existing) {
+  syncHost = chosenHost().id;
+  syncEditing = existing?.id ?? null;
+  for (const key of ['name', 'local_path', 'remote_path'])
+    $('syncForm').elements[key].value = existing?.[key] ?? '';
+  $('syncTitle').textContent = existing ? '编辑同步路径' : '新增同步路径';
+  $('syncDialog').showModal();
+}
+$('addSync').onclick = () => editSync();
+$('syncForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target, button = form.querySelector('.primary');
+  button.disabled = true;
+  try {
+    const draft = structuredClone(config), host = draft.hosts.find(h => h.id === syncHost),
+          id = syncEditing ?? crypto.randomUUID(), entry = {id};
+    for (const key of ['name', 'local_path', 'remote_path']) entry[key] = form.elements[key].value;
+    const previous = host.sync_paths.find(p => p.id === id);
+    if (previous)
+      Object.assign(previous, entry);
+    else
+      host.sync_paths.push(entry);
+    await save(draft, syncHost);
+    if (!previous) {
+      selected.add(id);
+      renderSyncPaths();
+      renderDetails();
+    }
+    $('syncDialog').close();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+async function deleteSync(path) {
+  if (!confirm(`删除同步路径“${path.name}”？`)) return;
+  try {
+    const draft = structuredClone(config), host = chosenHost();
+    draft.hosts.find(h => h.id === host.id).sync_paths =
+        host.sync_paths.filter(p => p.id !== path.id);
+    await save(draft, host.id);
+    selected.delete(path.id);
+  } catch (error) {
+    report(error);
+  }
+}
+$('deleteHost').onclick = async () => {
+  const host = chosenHost();
+  if (!confirm(`删除主机“${host.name}”及其全部模型、同步路径？`)) return;
+  try {
+    const draft = structuredClone(config);
+    draft.hosts = draft.hosts.filter(h => h.id !== host.id);
+    await save(draft);
+  } catch (error) {
+    report(error);
+  }
+};
+$('deletePath').onclick = async () => {
+  const host = chosenHost(), path = chosenPath();
+  if (!confirm(`删除模型路径“${path.name}”？`)) return;
+  try {
+    const draft = structuredClone(config);
+    draft.hosts.find(h => h.id === host.id).paths = host.paths.filter(p => p.id !== path.id);
+    await save(draft, host.id);
+  } catch (error) {
+    report(error);
+  }
+};
+for (const dialog of document.querySelectorAll('dialog'))
+  dialog.querySelector('.cancel').onclick = () => dialog.close();
+function bytes(value) {
+  if (value < 1024) return value + ' B';
+  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+  let n = value / 1024, i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return n.toFixed(1) + ' ' + units[i];
+}
+function renderTask(current) {
+  task = current;
+  renderDetails();
+  if (!current) return;
+  const sync = current.mode === 'sync';
+  $('progress').hidden = sync && current.percent === null && current.status !== 'running';
+  $('stage').textContent =
+      (sync ? (current.dry_run ? '同步预览 · ' : '文件同步 · ') : '模型拉取 · ') +
+      (stages[current.stage] ?? current.stage);
+  $('error').textContent = current.error ?? '';
+  $('taskMeta').textContent = `${current.host} / ${current.path ?? ''}${
+      current.remote_path ? '\n远端：' + current.remote_path :
+                            ''}${current.local_path ? '\n本地：' + current.local_path : ''}`;
+  $('items').replaceChildren();
+  if (sync) {
+    $('bytes').textContent = `已完成 ${current.completed_paths} / ${current.path_count} 组路径` +
+        (current.path_index ? ` · 当前第 ${current.path_index} 组` : '') +
+        (current.progress_text ? '\n当前路径：' + current.progress_text : '');
+    if (current.percent === null && current.status === 'running')
+      $('progress').removeAttribute('value');
+    else
+      $('progress').value = current.percent ?? 0;
+    for (const item of current.items) {
+      const line = document.createElement('div');
+      line.className = 'subtle';
+      line.textContent = `${itemStatuses[item.status]} · ${item.name}`;
+      $('items').append(line);
+    }
+  } else {
+    if (current.status === 'running' && current.stage !== 'downloading')
+      $('progress').removeAttribute('value');
+    else
+      $('progress').value = current.percent ?? 0;
+    $('bytes').textContent = current.stage === 'downloading' || current.status === 'completed' ?
+        `${bytes(current.downloaded)} / ${bytes(current.total)} · ${
+            (current.percent ?? 0).toFixed(1)}%` :
+        current.status === 'skipped' ? '未下载文件' :
+        current.status === 'failed'  ? '任务已结束' :
+                                       '扫描阶段等待远端响应';
+  }
+  const logs = $('logs'), nearBottom = logs.scrollHeight - logs.scrollTop - logs.clientHeight < 50;
+  logs.textContent = sync ? current.logs.join('\n') : '';
+  if (nearBottom) logs.scrollTop = logs.scrollHeight;
+  $('dropped').textContent =
+      current.dropped_logs ? `仅显示最近 2000 行，已省略 ${current.dropped_logs} 行` : '';
+}
+function subscribe() {
+  events?.close();
+  events = new EventSource('/api/events');
+  events.onmessage = event => {
+    const current = JSON.parse(event.data);
+    renderTask(current);
+    if (!current || current.status !== 'running') {
+      events.close();
+      events = null;
+    }
+  };
+  events.onerror = () => {
+    events?.close();
+    events = null;
+    $('notice').textContent = '进度连接中断，请刷新页面重新获取任务状态。';
+  };
+}
+async function start(request) {
+  starting = true;
+  renderDetails();
+  $('notice').textContent = '';
+  try {
+    renderTask(await api('/api/task', request));
+    subscribe();
+  } catch (error) {
+    report(error);
+  } finally {
+    starting = false;
+    renderDetails();
+  }
+}
+$('pull').onclick = () => start({
+  mode: 'pull',
+  host_id: chosenHost().id,
+  path_id: chosenPath().id,
+  overwrite: $('overwrite').checked
+});
+$('sync').onclick = () => start({
+  mode: 'sync',
+  host_id: chosenHost().id,
+  path_ids: [...selected].filter(id => chosenHost().sync_paths.some(p => p.id === id)),
+  dry_run: $('dryRun').checked
+});
+(async () => {
+  try {
+    const [saved, current] = await Promise.all([api('/api/config'), api('/api/task')]);
+    config = saved;
+    $('configControls').disabled = false;
+    $('excludes').value = config.exclude_patterns.join('\n');
+    renderHosts(undefined, undefined, true);
+    renderTask(current);
+    if (current?.mode === 'sync') setMode('sync');
+    if (current?.status === 'running') subscribe();
+  } catch (error) {
+    report(error);
+  }
+})();
+</script>
+</body>
+</html>

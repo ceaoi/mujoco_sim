@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local, on-demand web interface for pulling the latest model over OpenSSH."""
+"""Local web interface for model pulls and outbound rsync transfers."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ import signal
 import sys
 import tempfile
 import threading
+import time
 import uuid
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,8 +29,9 @@ from mujoco_sim.tools.remote_file_sync import (  # noqa: E402
     parse_sftp_url,
     sync_latest_remote_file,
 )
+from mujoco_sim.tools.rsync_transfer import DEFAULT_EXCLUDES, build_rsync_command, run_rsync  # noqa: E402
 
-DEFAULT_CONFIG = PROJECT_ROOT / "mujoco_sim/configs/pull_file_web.json"
+DEFAULT_CONFIG = PROJECT_ROOT / "mujoco_sim/configs/rsync_web.json"
 TERMINAL = {"completed", "skipped", "failed"}
 
 
@@ -54,12 +57,26 @@ def sync_config(host: dict, path: dict) -> RemoteFileSyncConfig:
     )
 
 
+def normalize_config(config: dict) -> dict:
+    """Add the documented defaults for older custom JSON files."""
+    result = copy.deepcopy(config)
+    result.setdefault("exclude_patterns", list(DEFAULT_EXCLUDES))
+    for host in result["hosts"]:
+        host.setdefault("sync_paths", [])
+    return result
+
+
 def validate_config(config: dict) -> None:
     if not isinstance(config, dict) or not isinstance(config.get("hosts"), list):
         raise ValueError("配置需要 hosts 列表")
+    excludes = config["exclude_patterns"]
+    if not isinstance(excludes, list) or any(
+        not isinstance(pattern, str) or not pattern or any(c in pattern for c in "\x00\r\n") for pattern in excludes
+    ):
+        raise ValueError("忽略规则必须为非空文本列表，每条规则不能包含换行或 NUL")
     ids = set()
     for host in config["hosts"]:
-        for item in [host, *host["paths"]]:
+        for item in [host, *host["paths"], *host["sync_paths"]]:
             if not isinstance(item["id"], str) or not item["id"] or item["id"] in ids:
                 raise ValueError("主机和路径 ID 必须唯一且非空")
             ids.add(item["id"])
@@ -73,6 +90,16 @@ def validate_config(config: dict) -> None:
                     raise ValueError("路径和文件匹配规则不能为空或包含换行/NUL")
             sync_config(host, path)
 
+        for path in host["sync_paths"]:
+            local, remote = path["local_path"], path["remote_path"]
+            if any(
+                not isinstance(value, str) or not value or any(c in value for c in "\x00\r\n")
+                for value in (local, remote)
+            ):
+                raise ValueError("同步路径必须为非空文本，不能包含换行或 NUL")
+            if not Path(local).is_absolute() or not remote.startswith("/"):
+                raise ValueError("同步源路径和远端目标路径必须为绝对路径")
+
 
 class App:
     def __init__(self, config_path: Path):
@@ -82,14 +109,17 @@ class App:
         self.thread: threading.Thread | None = None
         self.task: dict | None = None
         self.version = 0
+        self.logs: deque[str] = deque(maxlen=2000)
+        self.log_count = 0
         if config_path.exists():
-            self.config = json.loads(config_path.read_text(encoding="utf-8"))
+            self.config = normalize_config(json.loads(config_path.read_text(encoding="utf-8")))
             validate_config(self.config)
         else:
             self.config = default_config()
             self.save(self.config)
 
     def save(self, config: dict) -> None:
+        config = normalize_config(config)
         validate_config(config)
         with self.condition:
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,8 +144,13 @@ class App:
     def start(self, request: dict) -> dict:
         with self.condition:
             if self.task and self.task["status"] == "running":
-                raise RuntimeError("已有拉取任务正在运行")
+                raise RuntimeError("已有拉取或同步任务正在运行")
             host = next(h for h in self.config["hosts"] if h["id"] == request["host_id"])
+            mode = request.get("mode", "pull")
+            if mode == "sync":
+                return self.start_sync(host, request)
+            if mode != "pull":
+                raise ValueError("任务类型必须为 pull 或 sync")
             path = next(p for p in host["paths"] if p["id"] == request["path_id"])
             config = sync_config(host, path)
             overwrite = request["overwrite"]
@@ -124,6 +159,7 @@ class App:
             self.cancel.clear()
             self.task = {
                 "id": uuid.uuid4().hex,
+                "mode": "pull",
                 "status": "running",
                 "stage": "starting",
                 "host": host["name"],
@@ -138,6 +174,89 @@ class App:
             self.thread = threading.Thread(target=self.run, args=(config, overwrite), daemon=True)
             self.thread.start()
             return copy.deepcopy(self.task)
+
+    def start_sync(self, host: dict, request: dict) -> dict:
+        ids = request["path_ids"]
+        if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
+            raise ValueError("请至少勾选一组同步路径")
+        selected = set(ids)
+        if len(selected) != len(ids):
+            raise ValueError("同步路径不能重复选择")
+        paths = [path for path in host["sync_paths"] if path["id"] in selected]
+        if len(paths) != len(selected):
+            raise ValueError("所选同步路径不存在")
+        dry_run = request["dry_run"]
+        if type(dry_run) is not bool:
+            raise ValueError("dry_run 必须为布尔值")
+        self.cancel.clear()
+        self.logs.clear()
+        self.log_count = 0
+        self.task = {
+            "id": uuid.uuid4().hex,
+            "mode": "sync",
+            "status": "running",
+            "stage": "starting",
+            "host": host["name"],
+            "dry_run": dry_run,
+            "completed_paths": 0,
+            "path_count": len(paths),
+            "path_index": 0,
+            "percent": None,
+            "logs": [],
+            "dropped_logs": 0,
+            "items": [{**path, "status": "not_started"} for path in paths],
+        }
+        self.version += 1
+        self.condition.notify_all()
+        self.thread = threading.Thread(
+            target=self.run_sync,
+            args=(copy.deepcopy(host), copy.deepcopy(paths), list(self.config["exclude_patterns"]), dry_run),
+            daemon=True,
+        )
+        self.thread.start()
+        return copy.deepcopy(self.task)
+
+    def run_sync(self, host: dict, paths: list[dict], excludes: list[str], dry_run: bool) -> None:
+        items = [{**path, "status": "not_started"} for path in paths]
+
+        def progress(fields: dict) -> None:
+            if self.cancel.is_set():
+                raise InterruptedError("服务退出，同步已中止")
+            fields = dict(fields)
+            line = fields.pop("log", None)
+            if line is not None:
+                self.logs.append(line)
+                self.log_count += 1
+                fields.update(logs=list(self.logs), dropped_logs=self.log_count - len(self.logs))
+            if fields:
+                self.update(fields)
+
+        current = None
+        try:
+            for index, path in enumerate(paths):
+                current = items[index]
+                current["status"] = "running"
+                self.update(
+                    {
+                        "stage": "syncing",
+                        "path_index": index + 1,
+                        "path": path["name"],
+                        "local_path": path["local_path"],
+                        "remote_path": path["remote_path"],
+                        "percent": None,
+                        "progress_text": "",
+                        "items": copy.deepcopy(items),
+                    }
+                )
+                progress({"log": f"[{index + 1}/{len(paths)}] {path['local_path']} → {path['remote_path']}"})
+                run_rsync(build_rsync_command(host, path, excludes, dry_run=dry_run), progress)
+                current["status"] = "completed"
+                self.update({"completed_paths": index + 1, "items": copy.deepcopy(items)})
+            self.update({"status": "completed", "stage": "completed"})
+        except Exception as exc:
+            if current is not None:
+                current.update(status="failed", error=str(exc))
+            self.update({"status": "failed", "stage": "failed", "error": str(exc), "items": copy.deepcopy(items)})
 
     def run(self, config: RemoteFileSyncConfig, overwrite: bool) -> None:
         def progress(fields: dict) -> None:
@@ -254,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 if task is None or task["status"] in TERMINAL:
                     return
+                if task.get("mode") == "sync":
+                    time.sleep(0.1)  # Batch log bursts only while a sync task is running.
         except (BrokenPipeError, ConnectionResetError):
             return
 
@@ -270,7 +391,7 @@ def main() -> None:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
-    print(f"模型拉取 Web：http://127.0.0.1:{server.server_port}  配置：{app.config_path}", flush=True)
+    print(f"文件同步与模型拉取 Web：http://127.0.0.1:{server.server_port}  配置：{app.config_path}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
