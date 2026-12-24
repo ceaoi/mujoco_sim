@@ -566,8 +566,13 @@ mujoco_sim/
 │   ├── gait_generator.py      # 步态相位生成器
 │   ├── gamepad_pygame.py      # pygame 手柄封装与诊断入口
 │   ├── remote_gamepad.py      # SSH/TCP 手柄发送端与虚拟手柄
-│   ├── projectile.py          # 弹丸管理器
-│   └── urdf2xml.py            # URDF → MJCF 转换工具
+│   └── projectile.py          # 弹丸管理器
+├── tools/
+│   ├── rsync_web.py           # 模型拉取与文件同步启动入口
+│   ├── urdf2xml_web.py        # URDF 转换启动入口
+│   ├── core/                 # 模型拉取、rsync、URDF 转换功能模块
+│   ├── web/                  # Web 服务、任务管理与 HTTP 接口
+│   └── templates/            # HTML 页面
 └── test/                      # 调试脚本与 notebook（部分依赖旧工程路径）
 ```
 
@@ -580,6 +585,12 @@ mujoco_sim/
 5. 使用 `python mujoco_sim/run_script.py --filename=<name>` 启动。
 
 如果只是为现有机器人新增地形，可以在配置中增加 `terrain_xml_path` 并复用对应入口逻辑。
+
+## 工具目录
+
+`tools/` 顶层仅保留两个启动入口（以及包标记 `__init__.py`）。HTML 页面位于 `tools/templates/`，
+Web 服务实现位于 `tools/web/`，文件传输和 URDF 转换模块位于 `tools/core/`。
+页面和配置位置根据模块路径确定，不依赖启动时的当前目录。
 
 ## URDF 转 MJCF
 
@@ -621,7 +632,7 @@ uv run python mujoco_sim/tools/urdf2xml_web.py
 质量校验后再发布；覆盖时原子替换，否则拒绝覆盖转换期间新出现的同名文件。转换失败时保留已有 XML。
 正常退出服务会终止转换子进程并清理临时产物。空闲时不启动 MuJoCo 子进程、不扫描目录、不轮询任务。
 
-`tools/urdf2xml.py` 仅保留 Python 转换函数，不再提供命令行转换操作。转换继续使用 MuJoCo 官方 API，
+`tools/core/urdf2xml.py` 仅保留 Python 转换函数，不再提供命令行转换操作。转换继续使用 MuJoCo 官方 API，
 处理浮动基座、视觉/碰撞分类、灯光、地面、motor 和最终质量校验；最终 XML 的 mesh 路径相对于输出目录，
 保留的中间 URDF 中 mesh 使用绝对路径。Web 展示阶段和日志，不包含三维预览。
 

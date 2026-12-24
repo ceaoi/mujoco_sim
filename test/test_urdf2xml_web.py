@@ -15,8 +15,8 @@ from urllib.parse import urlencode
 import mujoco
 import pytest
 
-from mujoco_sim.tools import urdf2xml
-from mujoco_sim.tools import urdf2xml_web as web
+from mujoco_sim.tools.core import urdf2xml
+from mujoco_sim.tools.web import urdf2xml_app as web
 
 
 @pytest.fixture
@@ -310,9 +310,10 @@ def test_http_task_progress_refresh_and_defaults(app, source):
 
 
 def test_web_entry_help(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", [web.__file__, "--help"])
+    entry = web.PROJECT_ROOT / "mujoco_sim/tools/urdf2xml_web.py"
+    monkeypatch.setattr(sys, "argv", [str(entry), "--help"])
     with pytest.raises(SystemExit) as result:
-        runpy.run_path(web.__file__, run_name="__main__")
+        runpy.run_path(str(entry), run_name="__main__")
     assert result.value.code == 0
     assert "--port" in capsys.readouterr().out
 

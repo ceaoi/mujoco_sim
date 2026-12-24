@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from mujoco_sim.tools.urdf2xml import relativize_mjcf_mesh_paths
+from mujoco_sim.tools.core.urdf2xml import relativize_mjcf_mesh_paths
 
 
 @pytest.mark.parametrize(

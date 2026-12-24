@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from mujoco_sim.tools import remote_file_sync as remote_sync
-from mujoco_sim.tools.remote_file_sync import RemoteFileSyncConfig
+from mujoco_sim.tools.core import remote_file_sync as remote_sync
+from mujoco_sim.tools.core.remote_file_sync import RemoteFileSyncConfig
 
 
 def _scan_result(entries):

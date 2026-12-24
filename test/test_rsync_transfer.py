@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from mujoco_sim.tools import rsync_transfer as transfer
-from mujoco_sim.tools import rsync_web as web
+from mujoco_sim.tools.core import rsync_transfer as transfer
+from mujoco_sim.tools.web import rsync_app as web
 
 
 @pytest.fixture

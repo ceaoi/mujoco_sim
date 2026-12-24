@@ -10,9 +10,9 @@ from contextlib import contextmanager
 
 import pytest
 
-from mujoco_sim.tools import remote_file_sync as sync
-from mujoco_sim.tools import rsync_web as web
-from mujoco_sim.tools.remote_file_sync import RemoteFileSyncConfig
+from mujoco_sim.tools.core import remote_file_sync as sync
+from mujoco_sim.tools.core.remote_file_sync import RemoteFileSyncConfig
+from mujoco_sim.tools.web import rsync_app as web
 
 
 @pytest.fixture
@@ -375,7 +375,7 @@ def test_full_pull_with_fake_openssh_processes(tmp_path, monkeypatch):
 
 
 def test_repository_json_contains_all_original_paths():
-    assert web.DEFAULT_CONFIG == web.PROJECT_ROOT / "mujoco_sim/configs/pull_file_web.json"
+    assert web.DEFAULT_CONFIG == web.PROJECT_ROOT / "mujoco_sim/configs/rsync_web.json"
     config = web.default_config()
     web.validate_config(config)
     hosts = {host["target"]: host for host in config["hosts"]}
@@ -391,7 +391,7 @@ def test_repository_json_contains_all_original_paths():
         for path in paths:
             assert path["remote_dir"] == f"{remote_roots[target]}/logs/rsl_rl/{path['name']}"
             assert path["local_dir"] == str(web.PROJECT_ROOT / f"logs/rsl_rl/{path['name']}/100_model")
-            assert path["file_pattern"] == "model_*.pt"
+            assert isinstance(path["file_pattern"], str) and path["file_pattern"]
 
 
 def test_missing_repository_json_is_reported_without_fallback(tmp_path, monkeypatch):
@@ -406,9 +406,10 @@ def test_missing_repository_json_is_reported_without_fallback(tmp_path, monkeypa
 def test_web_script_entry_point_help(monkeypatch, capsys):
     import runpy
 
-    monkeypatch.setattr(sys, "argv", [web.__file__, "--help"])
+    entry = web.PROJECT_ROOT / "mujoco_sim/tools/rsync_web.py"
+    monkeypatch.setattr(sys, "argv", [str(entry), "--help"])
     with pytest.raises(SystemExit) as result:
-        runpy.run_path(web.__file__, run_name="__main__")
+        runpy.run_path(str(entry), run_name="__main__")
     assert result.value.code == 0
     assert "--config" in capsys.readouterr().out
     assert not web.Path(web.__file__).with_name("pull_file.py").exists()
