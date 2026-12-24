@@ -570,6 +570,7 @@ mujoco_sim/
 ├── tools/
 │   ├── rsync_web.py           # 模型拉取与文件同步启动入口
 │   ├── urdf2xml_web.py        # URDF 转换启动入口
+│   ├── pt_model_web.py        # PT 子网络替换启动入口
 │   ├── core/                 # 模型拉取、rsync、URDF 转换功能模块
 │   ├── web/                  # Web 服务、任务管理与 HTTP 接口
 │   └── templates/            # HTML 页面
@@ -588,8 +589,8 @@ mujoco_sim/
 
 ## 工具目录
 
-`tools/` 顶层仅保留两个启动入口（以及包标记 `__init__.py`）。HTML 页面位于 `tools/templates/`，
-Web 服务实现位于 `tools/web/`，文件传输和 URDF 转换模块位于 `tools/core/`。
+`tools/` 顶层仅保留三个启动入口（以及包标记 `__init__.py`）。HTML 页面位于 `tools/templates/`，
+Web 服务实现位于 `tools/web/`，文件传输、URDF 转换和 PT 模型处理模块位于 `tools/core/`。
 页面和配置位置根据模块路径确定，不依赖启动时的当前目录。
 
 ## URDF 转 MJCF
@@ -705,3 +706,48 @@ uv run python mujoco_sim/tools/rync_web.py --port 8768 --config /tmp/my_sync.jso
 同时只运行一个拉取或同步任务。任务使用提交时的配置快照，运行中修改配置仅影响后续任务。
 刷新页面可恢复当前任务状态；服务重启后保留配置，任务状态不持久化，也不自动重试。
 空闲时不连接远端、不扫描文件、不轮询任务；任务完成后关闭进度订阅，正常退出服务时终止 SSH/SFTP/rsync 子进程。
+
+## PT 模型子网络替换
+
+```bash
+uv run python mujoco_sim/tools/pt_model_web.py
+```
+
+访问 **http://127.0.0.1:8768**，可使用 `--port 8769` 修改端口。服务仅监听本机。
+入口位于 `tools/pt_model_web.py`，功能模块为 `tools/core/pt_model.py`，Web 服务位于
+`tools/web/pt_model_app.py`，HTML 位于 `tools/templates/pt_model_web.html`。
+
+1. 填写或浏览选择本机主 `.pt` checkpoint，点击“加载主模型”。
+2. 加载一个或多个来源模型。网络卡片显示 Actor 子网络、隐藏层尺寸、完整输入/输出维度及张量详情。
+3. 新增替换映射，逐条选择“主模型目标子网络 ← 来源模型子网络”，点击“检查全部映射”。
+4. 检查通过后，确认映射和优化器处理说明，填写输出路径或选择目录，点击“导出新模型”。
+
+首版支持包含 `actor_state_dict` 的 RSL-RL 权重型 checkpoint，使用 CPU 和
+`torch.load(..., weights_only=True)` 读取，不导入 checkpoint 指定的模型类，不回退到不受限反序列化。
+TorchScript、序列化完整 Module 及其他 checkpoint 格式会明确报错。网络结构根据数字层编号的 Linear
+权重推断，不能推断激活函数、观测/动作语义或分支路由；未识别结构作为只读张量展示。
+
+例如 `gyrate_mix/2026-12-23_16-00-57/model_10000.pt` 的两个 Actor 分支为：
+
+| 子网络 | 简化显示 | 完整维度 |
+|---|---|---|
+| `mlp.mlp1` | MLP 512×256×128 | 52→512→256→128→16 |
+| `mlp.mlp2` | MLP 512×256×128 | 50→512→256→128→16 |
+
+可从 `gyrate_upright/2026-12-23_17-42-10/model_105000.pt` 选择兼容分支替换。
+这两个模型的同名分支兼容；`mlp1` 和 `mlp2` 的输入维度不同，不能直接互换。
+兼容检查要求去除前缀后的完整张量键集合、形状和 dtype 一致，包括选中前缀内的 buffers，
+不裁剪、不补齐、不转换 dtype，不允许重复或重叠目标。结构兼容不代表观测、动作及激活函数语义相同。
+
+仅替换选中的 Actor 子网络。Critic、未选中的 Actor 参数、分布参数和归一化状态（若在选中前缀之外）
+以及主 checkpoint 的其他字段保持原值。导出时将主 `optimizer_state_dict.state` 清空，保留
+`param_groups` 和超参数；`iter`、`infos` 及其他独立优化器状态保持主模型值。新权重的首次训练更新会
+重新建立优化器动量。每次导出均从主模型加载时的原始快照创建副本，不累积前一次导出的修改。
+
+输出默认为主模型同目录的 `<名称>_reloaded.pt`，默认不覆盖已有输出。禁止覆盖任何已加载的输入文件。
+先写临时文件、重新读取并核对结果，再发布；覆盖时原子替换，未允许覆盖时防止同名文件竞争。
+输入模型文件不改写。加载后的模型是内存快照，磁盘文件后续变化不会自动重载；需要时手动重新加载。
+
+任务状态通过 SSE 显示，刷新页面可查看已加载模型和最近任务；替换映射及表单不持久化。
+同时只允许一个加载或导出任务，空闲时不扫描目录、不轮询、不占用 GPU。
+可移除来源模型或清空全部已加载模型以释放内存；服务重启后不保留缓存与任务。

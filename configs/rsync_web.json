@@ -73,7 +73,7 @@
           "name": "xg_teacher",
           "remote_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher",
           "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_teacher/100_model",
-          "file_pattern": "model_10000.pt"
+          "file_pattern": "model_*.pt"
         },
         {
           "id": "zb5090-xg_student",

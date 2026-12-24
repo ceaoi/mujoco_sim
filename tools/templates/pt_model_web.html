@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PT 子网络替换</title><style>
+:root { font-family: system-ui, sans-serif; color: #dce5f3; background: #101724; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { max-width: 1050px; margin: 0 auto; padding: 40px 24px; }
+h1 { font-size: 30px; margin: 12px 0; } h2 { font-size: 19px; margin: 0 0 22px; }
+.eyebrow { color: #65ddbe; font-size: 12px; letter-spacing: 2px; }
+.subtle { color: #9baac0; font-size: 14px; line-height: 1.8; }
+.card { background: #192334; border: 1px solid #2d3b50; border-radius: 16px; padding: 26px; margin-top: 24px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; }
+label { display: block; font-size: 14px; color: #b6c5d9; margin-bottom: 9px; }
+input:not([type=checkbox]) { width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #3d4e66; background: #101a29; color: #eef4ff; font: inherit; min-width: 0; }
+button { padding: 10px 15px; border-radius: 8px; border: 1px solid #41536d; background: #23334b; color: #e4ecf8; cursor: pointer; font: inherit; white-space: nowrap; }
+button:hover { border-color: #65ddbe; } button:disabled { opacity: .45; cursor: default; }
+.primary { background: #65ddbe; color: #10271f; border-color: #65ddbe; font-weight: 650; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.row input { flex: 1; } .wrap { flex-wrap: wrap; } .spread { justify-content: space-between; }
+.check { margin: 0; display: flex; align-items: center; gap: 8px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: #65ddbe; }
+.full { grid-column: 1 / -1; } details { margin: 24px 0; } summary { cursor: pointer; color: #b6c5d9; margin-bottom: 20px; }
+.field { margin-top: 20px; } .mapping input:first-child { max-width: 180px; }
+#stage { font-size: 20px; } #result { white-space: pre-wrap; overflow-wrap: anywhere; }
+.error { color: #ffb1af; white-space: pre-wrap; overflow-wrap: anywhere; }
+#logs { max-height: 420px; overflow: auto; padding: 16px; background: #101a29; border-radius: 8px; font: 13px/1.7 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#logs:empty { display: none; } #dropped { color: #ffcf91; font-size: 13px; }
+#indicator { display: none; width: 12px; height: 12px; border-radius: 50%; background: #65ddbe; margin-right: 8px; }
+#indicator.running { display: inline-block; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+dialog { width: min(800px, 94vw); border: 1px solid #41536d; border-radius: 14px; background: #192334; padding: 24px; }
+dialog::backdrop { background: #0009; } #entries { margin: 16px 0; max-height: 45vh; overflow-y: auto; }
+.entry { display: block; text-align: left; width: 100%; margin: 5px 0; overflow-wrap: anywhere; white-space: normal; }
+footer { margin-top: 22px; color: #7f91ab; font-size: 12px; line-height: 1.8; }
+@media(max-width: 640px) { body { padding: 24px 14px; } .card { padding: 18px; } .grid { grid-template-columns: 1fr; } .mapping { flex-wrap: wrap; } .mapping input:first-child { max-width: none; } }
+
+[hidden]{display:none!important}
+.grid{align-items:start}.modelCard{margin-top:22px;overflow-wrap:anywhere}
+.pathDetail{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#9baac0}
+.network{border:1px solid #34445c;border-radius:10px;padding:16px;margin:14px 0;overflow-wrap:anywhere}
+.architecture{font-size:20px;color:#65ddbe;margin:10px 0}
+.mapping{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end;border-bottom:1px solid #34445c;padding:18px 0}
+select{display:block;width:100%;min-width:0;padding:10px;border:1px solid #3d4e66;border-radius:8px;background:#101a29;color:#eef4ff;margin-top:8px}
+.mappingStatus{grid-column:1/-1;white-space:pre-wrap}.ok{color:#65ddbe}
+#result{font:14px/1.8 system-ui;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:750px){.grid,.mapping{grid-template-columns:1fr}}
+</style></head><body>
+<header><span class="eyebrow">LOCAL WORKSPACE / PYTORCH</span><h1>PT 子网络替换</h1><p class="subtle">查看 Actor 结构，将兼容的来源子网络装入主模型副本，导出新的 checkpoint。</p></header>
+<p id="notice" class="error" role="alert"></p>
+<fieldset id="controls" disabled style="border:0;padding:0;margin:0;min-width:0">
+<div class="grid">
+<section class="card"><h2>1 · 主模型</h2><label for="mainPath">本机 checkpoint 路径</label>
+<div class="row"><input id="mainPath" placeholder="/path/to/model.pt"><button id="browseMain" type="button">浏览</button></div>
+<div class="row"><button id="loadMain" type="button" class="primary">加载主模型</button></div><div id="mainModel"></div></section>
+<section class="card"><h2>2 · 来源模型</h2><label for="sourcePath">可加载多个来源 checkpoint</label>
+<div class="row"><input id="sourcePath" placeholder="/path/to/source.pt"><button id="browseSource" type="button">浏览</button></div>
+<div class="row"><button id="loadSource" type="button">添加来源模型</button></div><div id="sourceModels"></div></section>
+</div>
+<section class="card"><div class="row spread"><h2>3 · 替换映射</h2><button id="addMapping" type="button">新增映射</button></div>
+<p class="subtle">目标 Actor 子网络 ← 来源 Actor 子网络。检查的是参数结构，观测/动作语义和激活函数无法从权重推断。</p>
+<div id="mappings"></div><div class="row"><button id="check" type="button">检查全部映射</button><span id="checkSummary" class="subtle"></span></div>
+</section>
+<section class="card"><h2>4 · 导出新模型</h2><label for="output">输出路径（留空使用主模型同目录的 *_reloaded.pt）</label>
+<div class="row"><input id="output" placeholder="自动生成"><button id="browseOutput" type="button">选择目录</button></div>
+<p id="outputHint" class="subtle"></p><p class="subtle">保留完整主 checkpoint；清空主 optimizer 的 state，保留 param_groups、迭代数、Critic 和未选中张量。每次导出都从原始主模型快照开始。</p>
+<div class="row spread wrap"><label class="check"><input id="overwrite" type="checkbox">覆盖已有输出（禁止覆盖已加载输入）</label><button id="export" class="primary" disabled>导出新模型</button></div>
+</section>
+<div class="row"><button id="clear" type="button">清空所有已加载模型并释放内存</button></div>
+</fieldset>
+<section class="card" aria-live="polite"><h2>任务状态</h2><div><span id="indicator"></span><span id="stage">等待操作</span></div><p id="taskError" class="error" role="alert"></p><pre id="result"></pre></section>
+<footer>仅支持包含 actor_state_dict 的 RSL-RL 权重型 checkpoint，CPU 加载，不执行模型代码。<br>结构根据 Linear 权重推断；Critic、分布及归一化等其他状态只读。表单和映射不持久化，服务空闲时不扫描文件或轮询任务。</footer>
+<dialog id="browser"><h2 id="browserTitle">选择 PT 文件</h2><form id="browseForm" class="row"><input id="directory" aria-label="目录路径" required><button>前往</button></form>
+<div class="row"><button id="parent" type="button">上级目录</button></div><p id="browseError" class="error" role="alert"></p><div id="entries"></div>
+<div class="row spread"><button id="closeBrowser" type="button">取消</button><button id="selectDirectory" type="button" class="primary">选择当前目录</button></div></dialog>
+<script>
+
+'use strict';
+const $ = id => document.getElementById(id);
+let state = {models: [], main_id: null}, task = null, events = null, rows = [], checked = false,
+    ready = false, submitting = false, browseMode, choose, directoryState, browseRequest = 0;
+const stages = {
+  starting: '准备任务',
+  loading: '加载 checkpoint',
+  analyzing: '解析网络',
+  checking: '检查兼容性',
+  replacing: '替换子网络',
+  saving: '保存临时文件',
+  validating: '重新读取并校验',
+  publishing: '发布结果',
+  completed: '完成',
+  failed: '失败'
+};
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+async function api(url, data) {
+  const response = await fetch(url, data === undefined ? {} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function mainModel() {
+  return state.models.find(model => model.id === state.main_id);
+}
+function sourceModels() {
+  return state.models.filter(model => model.id !== state.main_id);
+}
+function options(select, items, previous) {
+  select.replaceChildren();
+  for (const [value, label] of items) select.add(new Option(label, value));
+  if (items.some(item => item[0] === previous)) select.value = previous;
+}
+function networkLabel(network) {
+  return `${network.prefix} · ${network.label} · ${network.dimensions[0]}→${
+      network.dimensions.at(-1)}`;
+}
+function invalidate() {
+  checked = false;
+  $('checkSummary').textContent = '';
+  for (const row of rows) row.status.textContent = '等待检查';
+  controls();
+}
+function controls() {
+  const busy = submitting || task?.status === 'running';
+  $('controls').disabled = !ready || busy;
+  $('addMapping').disabled = !mainModel()?.actor.networks.length ||
+      !sourceModels().some(model => model.actor.networks.length);
+  $('check').disabled = !rows.length;
+  $('export').disabled = !checked || !rows.length;
+}
+function outputPath() {
+  const model = mainModel();
+  return model ? model.path.replace(/\.pt$/i, '') + '_reloaded.pt' : '';
+}
+function outputHint() {
+  $('outputHint').textContent = $('output').value || outputPath();
+}
+$('output').oninput = outputHint;
+function appendState(container, description, title) {
+  const details = node('details');
+  details.append(node('summary', title));
+  for (const network of description?.networks ?? []) {
+    const card = node('div', undefined, 'network');
+    card.append(
+        node('strong', network.prefix), node('div', network.label, 'architecture'),
+        node('div', network.dimensions.join(' → '), 'subtle'));
+    details.append(card);
+  }
+  for (const tensor of description?.other ?? [])
+    details.append(node(
+        'div', `${tensor.name} · ${tensor.shape?.join('×') ?? tensor.type} ${tensor.dtype ?? ''}`,
+        'subtle'));
+  container.append(details);
+}
+function modelCard(model, isMain) {
+  const card = node('div', undefined, 'modelCard');
+  card.append(node('h3', model.name), node('p', model.path, 'pathDetail'));
+  if (model.iteration !== null) card.append(node('p', '迭代数：' + model.iteration, 'subtle'));
+  if (!model.actor.networks.length)
+    card.append(node('p', '没有识别到可替换的顺序 Linear 子网络；其他结构仅展示参数。', 'subtle'));
+  for (const network of model.actor.networks) {
+    const item = node('div', undefined, 'network');
+    item.append(
+        node('strong', network.prefix), node('div', network.label, 'architecture'),
+        node('div', network.dimensions.join(' → '), 'subtle'),
+        node('div', network.parameters.toLocaleString() + ' 个张量元素', 'subtle'));
+    const detail = node('details');
+    detail.append(node('summary', '层与张量详情'));
+    for (const layer of network.layers)
+      detail.append(node('div', `${layer.name} · Linear ${layer.input}→${layer.output}`, 'subtle'));
+    for (const tensor of network.tensors)
+      detail.append(
+          node('div', `${tensor.name} · [${tensor.shape.join(', ')}] · ${tensor.dtype}`, 'subtle'));
+    item.append(detail);
+    card.append(item);
+  }
+  appendState(card, {other: model.actor.other}, '其他 Actor 状态 · 只读');
+  if (model.critic) appendState(card, model.critic, 'Critic · 只读');
+  const metadata = node('details');
+  metadata.append(node('summary', 'Checkpoint 字段 · 只读'));
+  for (const field of model.fields)
+    metadata.append(node('div', field.name + ' · ' + field.type, 'subtle'));
+  card.append(metadata);
+  if (!isMain) {
+    const remove = node('button', '移除此来源');
+    remove.type = 'button';
+    remove.onclick = async () => {
+      try {
+        await api('/api/remove', {model_id: model.id});
+        rows = rows.filter(row => row.source.value !== model.id);
+        $('mappings').replaceChildren(...rows.map(row => row.element));
+        invalidate();
+        await refresh();
+      } catch (error) {
+        $('notice').textContent = error.message;
+      }
+    };
+    card.append(remove);
+  }
+  return card;
+}
+function renderModels() {
+  $('mainModel').replaceChildren();
+  $('sourceModels').replaceChildren();
+  const main = mainModel();
+  if (main) $('mainModel').append(modelCard(main, true));
+  for (const model of sourceModels()) $('sourceModels').append(modelCard(model, false));
+  for (const row of rows) populateRow(row);
+  outputHint();
+  controls();
+}
+function populateRow(row) {
+  options(
+      row.target,
+      (mainModel()?.actor.networks ?? []).map(network => [network.prefix, networkLabel(network)]),
+      row.target.value);
+  options(
+      row.source, sourceModels().map(model => [model.id, model.name + ' · ' + model.path]),
+      row.source.value);
+  const source = state.models.find(model => model.id === row.source.value);
+  options(
+      row.prefix,
+      (source?.actor.networks ?? []).map(network => [network.prefix, networkLabel(network)]),
+      row.prefix.value);
+}
+function addMapping() {
+  const element = node('div', undefined, 'mapping');
+  const row = {
+    element,
+    target: node('select'),
+    source: node('select'),
+    prefix: node('select'),
+    status: node('div', '等待检查', 'mappingStatus subtle')
+  };
+  for (const [select, label] of [
+           [row.target, '主模型目标'], [row.source, '来源模型'], [row.prefix, '来源子网络']]) {
+    select.setAttribute('aria-label', label);
+    const group = node('label', label);
+    group.append(select);
+    element.append(group);
+  }
+  const remove = node('button', '删除映射');
+  remove.type = 'button';
+  remove.onclick = () => {
+    rows = rows.filter(item => item !== row);
+    element.remove();
+    invalidate();
+  };
+  element.append(remove, row.status);
+  rows.push(row);
+  populateRow(row);
+  row.target.onchange = invalidate;
+  row.prefix.onchange = invalidate;
+  row.source.onchange = () => {
+    const source = state.models.find(model => model.id === row.source.value);
+    options(
+        row.prefix,
+        (source?.actor.networks ?? []).map(network => [network.prefix, networkLabel(network)]));
+    invalidate();
+  };
+  $('mappings').append(element);
+  invalidate();
+}
+$('addMapping').onclick = addMapping;
+function mappings() {
+  return rows.map(row => ({
+                    target_prefix: row.target.value,
+                    source_id: row.source.value,
+                    source_prefix: row.prefix.value
+                  }));
+}
+$('check').onclick = async () => {
+  submitting = true;
+  controls();
+  $('notice').textContent = '';
+  checked = false;
+  try {
+    const results = await api('/api/check', {mappings: mappings()});
+    results.forEach((result, index) => {
+      rows[index].status.textContent = result.compatible ? `兼容 · ${result.tensor_count} 个张量` :
+                                                           result.differences.join('\n');
+      rows[index].status.className = 'mappingStatus ' + (result.compatible ? 'ok' : 'error');
+    });
+    checked = results.every(result => result.compatible);
+    $('checkSummary').textContent = checked ?
+        `全部兼容：${results.length} 条映射，共 ${
+            results.reduce(
+                (total, item) => total + item.tensor_count, 0)} 个张量。导出将清空主优化器动量。` :
+        '存在不兼容映射，不能导出';
+  } catch (error) {
+    $('notice').textContent = error.message;
+  } finally {
+    submitting = false;
+    controls();
+  }
+};
+function renderTask(current) {
+  task = current;
+  controls();
+  $('stage').textContent = current ? (stages[current.stage] ?? current.stage) : '等待操作';
+  $('indicator').className = current?.status === 'running' ? 'running' : '';
+  $('taskError').textContent = current?.error ?? '';
+  $('result').textContent = '';
+  if (current?.status === 'completed' && current.action === 'export') {
+    const result = current.result;
+    $('result').textContent = `已导出：${result.output_path}\n替换 ${
+        result.mappings.length} 个子网络、${result.tensor_count} 个张量\n主优化器：${
+        result.optimizer_reset ? '已清空动量，保留参数组' : '原 checkpoint 无主优化器'}`;
+  }
+}
+async function refresh() {
+  state = await api('/api/state');
+  renderModels();
+  renderTask(state.task);
+}
+function subscribe() {
+  events?.close();
+  events = new EventSource('/api/events');
+  events.onmessage = async event => {
+    const current = JSON.parse(event.data);
+    renderTask(current);
+    if (!current || current.status !== 'running') {
+      events.close();
+      events = null;
+      try {
+        await refresh();
+      } catch (error) {
+        $('notice').textContent = error.message;
+      }
+    }
+  };
+  events.onerror = () => {
+    events?.close();
+    events = null;
+    $('notice').textContent = '进度连接中断，请刷新页面恢复状态。';
+  };
+}
+async function start(request) {
+  submitting = true;
+  controls();
+  $('notice').textContent = '';
+  try {
+    renderTask(await api('/api/task', request));
+    if (request.action === 'load') {
+      if (request.role === 'main') {
+        rows = [];
+        $('mappings').replaceChildren();
+      }
+      invalidate();
+    }
+    subscribe();
+  } catch (error) {
+    $('notice').textContent = error.message;
+  } finally {
+    submitting = false;
+    controls();
+  }
+}
+$('loadMain').onclick = () => start({action: 'load', role: 'main', path: $('mainPath').value});
+$('loadSource').onclick = () =>
+    start({action: 'load', role: 'source', path: $('sourcePath').value});
+$('export').onclick = () => start({
+  action: 'export',
+  mappings: mappings(),
+  output_path: $('output').value,
+  overwrite: $('overwrite').checked
+});
+$('clear').onclick = async () => {
+  try {
+    await api('/api/clear', {});
+    rows = [];
+    checked = false;
+    $('mappings').replaceChildren();
+    $('checkSummary').textContent = '';
+    await refresh();
+  } catch (error) {
+    $('notice').textContent = error.message;
+  }
+};
+function parentOf(path) {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) || '/' : state.browse_root;
+}
+async function loadDirectory(path) {
+  const id = ++browseRequest;
+  directoryState = null;
+  $('selectDirectory').disabled = true;
+  try {
+    const result = await api('/api/browse?' + new URLSearchParams({path, mode: browseMode}));
+    if (id !== browseRequest) return;
+    directoryState = result;
+    $('directory').value = result.path;
+    $('browseError').textContent = '';
+    $('entries').replaceChildren();
+    for (const entry of result.entries) {
+      const button = node('button', (entry.directory ? '目录  ' : 'PT  ') + entry.name, 'entry');
+      button.type = 'button';
+      button.onclick = entry.directory ? () => loadDirectory(entry.path) : () => {
+        choose(entry.path);
+        $('browser').close();
+      };
+      $('entries').append(button);
+    }
+    if (!result.entries.length) $('entries').textContent = '没有可选择的项目';
+    $('selectDirectory').disabled = false;
+  } catch (error) {
+    if (id !== browseRequest) return;
+    $('browseError').textContent = error.message;
+    $('entries').replaceChildren();
+  }
+}
+function browse(mode, path, callback) {
+  browseMode = mode;
+  choose = callback;
+  $('browserTitle').textContent = mode === 'pt' ? '选择本机 PT 文件' : '选择输出目录';
+  $('selectDirectory').hidden = mode !== 'directory';
+  $('browser').showModal();
+  loadDirectory(path || state.browse_root);
+}
+$('browseForm').onsubmit = event => {
+  event.preventDefault();
+  loadDirectory($('directory').value);
+};
+$('parent').onclick = () => loadDirectory(directoryState?.parent || parentOf($('directory').value));
+$('closeBrowser').onclick = () => $('browser').close();
+$('selectDirectory').onclick = () => {
+  if (directoryState) {
+    choose(directoryState.path);
+    $('browser').close();
+  }
+};
+$('browseMain').onclick = () => browse('pt', parentOf($('mainPath').value), path => {
+  $('mainPath').value = path;
+});
+$('browseSource').onclick = () => browse('pt', parentOf($('sourcePath').value), path => {
+  $('sourcePath').value = path;
+});
+$('browseOutput').onclick = () =>
+    browse('directory', parentOf($('output').value || outputPath()), path => {
+      const name = ($('output').value || outputPath()).split('/').pop() || 'model_reloaded.pt';
+      $('output').value = path.replace(/\/$/, '') + '/' + name;
+      outputHint();
+    });
+(async () => {
+  try {
+    await refresh();
+    ready = true;
+    controls();
+    if (task?.status === 'running') subscribe();
+  } catch (error) {
+    $('notice').textContent = error.message;
+  }
+})();
+</script></body></html>
