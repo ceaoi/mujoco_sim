@@ -14,10 +14,31 @@
           "file_pattern": "model_*.pt"
         },
         {
+          "id": "l40-zg_student",
+          "name": "zg_student",
+          "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/zg_student",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/zg_student/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
           "id": "l40-xg_student",
           "name": "xg_student",
           "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/xg_student",
           "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/xg_student/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "l40-gyrate_upright",
+          "name": "zg_gyrate_upright",
+          "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/gyrate_upright",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_upright/100_model",
+          "file_pattern": "model_*.pt"
+        },
+        {
+          "id": "l40-gyrate_mix",
+          "name": "zg_gyrate_mix",
+          "remote_dir": "/data/chensj/isaac_ws/logs/rsl_rl/gyrate_mix",
+          "local_dir": "/home/chensj/proj/isaac_ws/logs/rsl_rl/gyrate_mix/100_model",
           "file_pattern": "model_*.pt"
         }
       ],

@@ -41,7 +41,7 @@ def test_config_and_real_model_joint_mapping():
     assert not config.wheel_stop_pid_enabled
     assert (config.wheel_stop_pid_kp, config.wheel_stop_pid_ki, config.wheel_stop_pid_kd) == (1.0, 2.0, 0.00005)
     assert config.wheel_stop_pid_output_limit == 20.0
-    assert config.gait_freq_range == (1.5, 2.5)
+    assert config.gait_freq_range == (1.2, 2.0)
     assert config.gait_command_threshold == 0.01
     assert config.gait_turning_speed_threshold == 2.0
     with pytest.raises(FrozenInstanceError):

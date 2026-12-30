@@ -26,6 +26,7 @@ def make_training_gait(config, computer_type=zgWheelStateComputer):
     computer_type.init_buffer(env, cfg)
     computer = object.__new__(computer_type)
     computer.command_threshold = config.gait_command_threshold
+    computer.reset(env)
     return computer, env
 
 
@@ -39,7 +40,7 @@ def test_zg_default_frequency_range_matches_training_configuration():
 
 @pytest.mark.parametrize("config, computer_type", [
     (ZgTsGaitConfig(gait_freq_range=freq_range), zgWheelStateComputer)
-    for freq_range in [(1.5, 2.5), (2.0, 2.0), (2.75, 2.75)]
+    for freq_range in [(1.2, 2.0), (1.5, 2.5), (2.0, 2.0), (2.75, 2.75)]
 ] + [(XgTsGaitConfig(), xgWheelStateComputer)])
 def test_shared_generator_matches_training_implementation_over_long_sequences(config, computer_type):
     gait = CommandGaitPhaseGenerator(config)
@@ -133,7 +134,7 @@ def test_shared_lateral_command_takes_priority_and_subthreshold_commands_do_not_
 
 
 @pytest.mark.parametrize("source, target", [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2), (2, 0)])
-@pytest.mark.parametrize("old_clock", [0.0, 0.04, 0.05, 0.0625, 0.1])
+@pytest.mark.parametrize("old_clock", [0.0, 0.1, 0.44, 0.47, 0.94])
 @pytest.mark.parametrize("config", [XgFlatConfig(), XgTsGaitConfig(), ZgTsGaitConfig(gait_freq_range=(2.0, 2.0))])
 def test_shared_mode_transitions_reset_only_at_clock_boundary(config, source, target, old_clock):
     gait = CommandGaitPhaseGenerator(config)
@@ -143,11 +144,11 @@ def test_shared_mode_transitions_reset_only_at_clock_boundary(config, source, ta
     gait.clock = np.float32(old_clock)
     gait.update(commands[target])
     assert gait.walk_mode == target
-    if target != 1 and old_clock <= gait.dt * gait.freq:
+    if target != 1 and (source != 1 or old_clock % 0.5 + gait.dt * gait.freq >= 0.5):
         assert gait.clock == 0.0
         np.testing.assert_array_equal(gait.observation, [0.0, 0.0])
     else:
-        assert gait.clock == np.float32(old_clock) + gait.dt * gait.freq
+        assert gait.clock == np.remainder(np.float32(old_clock) + gait.dt * gait.freq, np.float32(1.0))
     for _ in range(100):
         gait.update(commands[target])
     if target != 1:
@@ -179,7 +180,7 @@ def test_zg_dynamic_frequency_mapping(norm, freq):
 
 @pytest.mark.parametrize("forward", [-7.0, 0.0, 7.0])
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
-@pytest.mark.parametrize("lateral, yaw, freq", [(0.3, 0.4, 1.5), (0.45, 0.6, 2.0), (0.6, 0.8, 2.5)])
+@pytest.mark.parametrize("lateral, yaw, freq", [(0.0, 1.5, 2.0), (0.3, 0.8, 1.5), (0.45, 1.2, 2.0), (0.6, 1.6, 2.5)])
 def test_zg_frequency_uses_combined_lateral_yaw_norm_only(forward, sign, lateral, yaw, freq):
     gait = CommandGaitPhaseGenerator(ZgTsGaitConfig(gait_freq_range=(1.5, 2.5)))
     gait.update(np.array([forward, sign * lateral, -sign * yaw]))
@@ -195,7 +196,7 @@ def test_zg_dynamic_frequency_uses_lateral_yaw_norm_and_preserves_normalized_clo
     assert gait.freq == pytest.approx(1.5)
     assert gait.clock == pytest.approx(0.98)
     previous_clock = gait.clock
-    gait.update(np.array([-70.0, -0.6, -0.8, -99.0]))
+    gait.update(np.array([-70.0, -0.6, -1.6, -99.0]))
     assert gait.freq == pytest.approx(2.5)
     assert gait.clock == np.remainder(previous_clock + gait.dt * gait.freq, np.float32(1.0))
     env.gait_freq.fill_(float(gait.freq))
@@ -218,7 +219,9 @@ def test_zg_stopping_boundary_uses_previous_frequency(old_freq, yaw, stopped):
     computer, env = make_training_gait(config)
     gait.freq = np.float32(old_freq)
     env.gait_freq.fill_(old_freq)
-    gait.clock = np.float32(0.045)
+    gait.gait_reset = False
+    env.gait_reset.fill_(False)
+    gait.clock = np.float32(0.455)
     env.gait_clock.fill_(float(gait.clock))
     command = np.array([2.0, 0.0, yaw], dtype=np.float32)
     env.cmd_abs.copy_(torch.from_numpy(command[None]).abs())
@@ -260,9 +263,10 @@ def test_flat_fixed_frequency_matches_normalized_torch_reference():
     # Multiply in float32, as the tensor-based training clock does.
     tick = torch.tensor(0.02, dtype=torch.float32) * 2.5
     commands = {0: (0.0, 0.0, 0.0), 1: (0.0, -0.2, 0.0), 2: (2.0, 0.0, 0.2)}
+    reset = torch.ones(1, dtype=torch.bool)
     for mode, steps in [(0, 10), (1, 1507), (0, 100), (1, 37), (2, 100), (1, 31), (0, 100)]:
         for _ in range(steps):
-            reset = (mode != 1) & (clock <= tick)
+            reset = (mode != 1) & ((clock.remainder(0.5) + tick >= 0.5) | reset)
             clock.add_(tick).remainder_(1.0).masked_fill_(reset, 0.0)
             angle = 2 * torch.pi * clock
             expected = torch.stack((angle.sin(), angle.cos().masked_fill(reset, 0.0)), dim=-1)[0]

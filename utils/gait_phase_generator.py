@@ -83,6 +83,7 @@ class CommandGaitPhaseGenerator:
     def __init__(self, config: XgTsGaitConfig | ZgTsGaitConfig):
         self.freq_min = np.float32(config.gait_freq_range[0])
         self.freq_span = np.float32(config.gait_freq_range[1] - config.gait_freq_range[0])
+        self.yaw_weight = np.float32(0.5 if isinstance(config, ZgTsGaitConfig) else 1.0)
         self.freq = self.freq_min
         self.dt = np.float32(config.control_decimation * config.simulation_dt)
         self.command_threshold = np.float32(config.gait_command_threshold)
@@ -115,7 +116,8 @@ class CommandGaitPhaseGenerator:
             np.remainder(self.clock, np.float32(0.5)) + self.dt * self.freq >= np.float32(0.5)
             or self.gait_reset
         )
-        norm = np.clip(np.linalg.norm(command[1:3]), np.float32(0.5), np.float32(1.0)) - np.float32(0.5)
+        speed = np.hypot(command[1], command[2] * self.yaw_weight)
+        norm = np.clip(speed, np.float32(0.5), np.float32(1.0)) - np.float32(0.5)
         self.freq = self.freq_min + self.freq_span * norm / np.float32(0.5)
         self.clock = np.remainder(self.clock + self.dt * self.freq, np.float32(1.0))
         if self.gait_reset:
