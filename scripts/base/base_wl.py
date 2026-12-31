@@ -204,42 +204,8 @@ class MujocoDeployWl(MujocoDeploy):
         self.targ_dof_pos = (
             self.action[:self.num_actions_pos] * self.action_scale_pos + self.default_angles
         )
-        # self.targ_dof_vel = self.action[self.num_actions_pos:] * self.action_scale_vel
-        # self.targ_dof_vel = np.sign(self.targ_dof_vel) * np.maximum(
-        #     np.abs(self.targ_dof_vel) - self.wheel_action_vel_deadzone,
-        #     0.0,
-        # )
-
-        dqj_wheel = self.data.qvel[6:][self.wheel_joint_idx]
-        self.send_plotjuggler_data("wheel_vel", dqj_wheel)
-        if self.wheel_stop_pid_enabled and np.linalg.norm(self.cmd) < 1e-3 and np.abs(np.mean(dqj_wheel)) < 2.0:
-            wheel_velocity = self.data.qvel[6:][self.wheel_joint_idx]
-            wheel_velocity_error = -np.asarray(wheel_velocity, dtype=np.float32)
-            if not self.wheel_stop_pid_active:
-                self.wheel_stop_pid_previous_error[:] = wheel_velocity_error
-
-            pid_output, self.wheel_stop_pid_integral, self.wheel_stop_pid_previous_error = (
-                wheel_stop_pid(
-                    wheel_velocity_error,
-                    self.wheel_stop_pid_integral,
-                    self.wheel_stop_pid_previous_error,
-                    self.wheel_stop_pid_kp,
-                    self.wheel_stop_pid_ki,
-                    self.wheel_stop_pid_kd,
-                    self.ctrl_dt,
-                    self.wheel_stop_pid_output_limit,
-                )
-            )
-            # self.targ_dof_vel += pid_output
-            self.action[self.num_actions_pos:] += pid_output # 修正后的 action 会回传到 policy
-            self.wheel_stop_pid_active = True
-            # print(f"pid_output: {pid_output}")
-        else:
-            self.wheel_stop_pid_integral[:] = 0.0
-            self.wheel_stop_pid_previous_error[:] = 0.0
-            self.wheel_stop_pid_active = False
-        self.targ_dof_vel = self.action[self.num_actions_pos:] * self.action_scale_vel
-        self.send_plotjuggler_data("actions_repaired", self.action)
+        self.targ_dof_vel[:] = self.action[self.num_actions_pos:] * self.action_scale_vel
+        self.send_plotjuggler_data("wheel_vel", self.data.qvel[6:][self.wheel_joint_idx])
 
     def _build_policy_inputs(self, policy_obs):
         inputs = {
@@ -254,9 +220,39 @@ class MujocoDeployWl(MujocoDeploy):
         return inputs
 
     def update_tau(self):
-        self._compute_pd_tau(self.tau)
+        wheel_velocity = self.data.qvel[6:][self.wheel_joint_idx]
+        if self.wheel_stop_pid_enabled or self.wheel_stop_pid_active:
+            self._update_wheel_stop_pid(wheel_velocity)
+        self._compute_pd_tau(self.tau, wheel_velocity)
 
-    def _compute_pd_tau(self, output):
+    def _update_wheel_stop_pid(self, wheel_velocity):
+        if self.wheel_stop_pid_enabled and np.linalg.norm(self.cmd) < 1e-3 and abs(wheel_velocity.mean()) < 2.0:
+            error = -np.asarray(wheel_velocity, dtype=np.float32)
+            if not self.wheel_stop_pid_active:
+                self.wheel_stop_pid_previous_error[:] = error
+
+            correction, self.wheel_stop_pid_integral, self.wheel_stop_pid_previous_error = wheel_stop_pid(
+                error,
+                self.wheel_stop_pid_integral,
+                self.wheel_stop_pid_previous_error,
+                self.wheel_stop_pid_kp,
+                self.wheel_stop_pid_ki,
+                self.wheel_stop_pid_kd,
+                self.sim_dt,
+                self.wheel_stop_pid_output_limit,
+            )
+            self.wheel_stop_pid_active = True
+        elif self.wheel_stop_pid_active:
+            self.wheel_stop_pid_integral[:] = 0.0
+            self.wheel_stop_pid_previous_error[:] = 0.0
+            self.wheel_stop_pid_active = False
+            correction = 0.0
+        else:
+            return
+
+        self.targ_dof_vel[:] = (self.action[self.num_actions_pos:] + correction) * self.action_scale_vel
+
+    def _compute_pd_tau(self, output, wheel_velocity):
         output[self.leg_actions_to_mujoco] = pd_ctrl(
             self.targ_dof_pos - self.data.qpos[7:][self.leg_joint_idx],
             -self.data.qvel[6:][self.leg_joint_idx],
@@ -265,7 +261,7 @@ class MujocoDeployWl(MujocoDeploy):
         )
         output[self.wheel_actions_to_mujoco] = pd_ctrl(
             self._zero_wheel_tau_error,
-            self.targ_dof_vel - self.data.qvel[6:][self.wheel_joint_idx],
+            self.targ_dof_vel - wheel_velocity,
             self.kpsVel,
             self.kdsVel,
         )
@@ -287,7 +283,8 @@ class MujocoDeployWl(MujocoDeploy):
         self.obs[6:18] = (self.data.qpos[7:][self.leg_joint_idx] - self.default_angles) * 0.5
         self.obs[18:30] = self.data.qvel[6:][self.leg_joint_idx] * 0.03
         self.obs[30:34] = self.data.qvel[6:][self.wheel_joint_idx] * 0.03
-        self.obs[34:50] = self.action
+        self.obs[34:46] = self.action[:self.num_actions_pos]
+        self.obs[46:50] = self.targ_dof_vel / self.action_scale_vel
         return omega, gravity
 
 
@@ -306,6 +303,7 @@ class MujocoDeployWlVel(MujocoDeployWl):
     def update_obs(self):
         self._update_proprioception()
         self.obs[50:53] = self.cmd
+        self.send_plotjuggler_data("actions_repaired", self.obs[34:50])
         self.send_plotjuggler_data("cmd", self.cmd)
         self.send_plotjuggler_data("obs", self.obs)
 
@@ -469,6 +467,7 @@ class MujocoDeployWlFallRec(MujocoDeployWl):
                 np.clip(self.action, -100, 100),
             )
         )
+        self.send_plotjuggler_data("actions_repaired", self.action)
         self.send_plotjuggler_data("obs", self.obs)
 
     def update_model_in(self):

@@ -162,6 +162,7 @@ def test_observation_order_scaling_and_repeated_reads(deploy):
     deploy.data.qvel[6:][deploy.leg_joint_idx] = np.arange(12) * 0.2
     deploy.data.qvel[6:][deploy.wheel_joint_idx] = [10.0, 20.0, -30.0, -40.0]
     deploy.action[:] = np.arange(16) * 0.1
+    deploy.targ_dof_vel[:] = [10.0, -20.0, 5.0, -5.0]
     deploy.cmd[:] = [0.3, -0.2, 0.4]
     deploy.gait.update(deploy.cmd)
     clock = deploy.gait.clock
@@ -171,7 +172,8 @@ def test_observation_order_scaling_and_repeated_reads(deploy):
         relative_angles * 0.5,
         np.arange(12) * 0.2 * 0.03,
         np.array([10.0, 20.0, -30.0, -40.0]) * 0.03,
-        deploy.action,
+        deploy.action[:12],
+        [0.5, -1.0, 0.25, -0.25],
         deploy.cmd,
         deploy.gait.observation,
     ))

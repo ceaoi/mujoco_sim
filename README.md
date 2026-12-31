@@ -291,7 +291,7 @@ config = XgFlatConfig(plotjuggler_enabled=False)
 
 ## 轮子静止 PID
 
-停车 PID 在轮动作缩放前叠加修正量，修正后的动作会进入下一次策略观测。
+停车 PID 在每个仿真步的 `update_tau()` 中根据当前轮速计算修正量。每次都以最近一次策略输出的原始轮动作为基准，避免在多个仿真步间重复累加。`self.action` 保留策略原始输出。更新观测时，腿部上一动作直接读取 `self.action[:12]`，轮部上一动作通过 `self.targ_dof_vel / self.action_scale_vel` 反算并写入 `obs[46:50]`。
 
 PID 仅在以下条件同时满足时激活：
 
@@ -299,7 +299,7 @@ PID 仅在以下条件同时满足时激活：
 2. 三维速度指令满足 `norm(cmd) < 1e-3`；
 3. 轮组实际转速满足 `abs(mean(wheel_velocity)) < 2.0`。
 
-对每个轮子，目标静止速度为 0，因此误差为 `error = -wheel_velocity`。控制器使用 `ctrl_dt = simulation_dt * control_decimation` 计算积分项和微分项，并按以下方式修正策略目标：
+对每个轮子，目标静止速度为 0，因此误差为 `error = -wheel_velocity`。控制器使用仿真步长 `sim_dt = simulation_dt` 计算积分项和微分项，并按以下方式修正策略目标：
 
 ```text
 pid_output = clip(kp * error + ki * integral(error) + kd * derivative(error),

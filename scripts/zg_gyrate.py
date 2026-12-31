@@ -42,7 +42,7 @@ class ZgGyrateDeploy(MujocoDeployWl):
         )
 
     def update_tau(self):
-        self._compute_pd_tau(self._target_tau)
+        self._compute_pd_tau(self._target_tau, self.data.qvel[6:][self.wheel_joint_idx])
         np.subtract(self._target_tau, self.tau, out=self._tau_response_delta)
         np.multiply(
             self._tau_response_delta,
@@ -86,7 +86,7 @@ class ZgGyrateDeploy(MujocoDeployWl):
         np.clip(self.obs[3:6], -100.0, 100.0, out=self.obs[3:6])
         np.clip(self.obs[6:18], -50.0, 50.0, out=self.obs[6:18])
         np.clip(self.obs[18:34], -3.0, 3.0, out=self.obs[18:34])
-        np.clip(self.obs[34:50], -100.0, 100.0, out=self.obs[34:50])
+        np.clip(self.action, -100.0, 100.0, out=self.obs[34:50])
 
     def update_model_in(self):
         """在 50 维 policy 观测末尾拼接当前 mode 的 one-hot。"""
