@@ -1,10 +1,10 @@
-from types import SimpleNamespace
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from mujoco_sim.configs import M20FlatConfig, Wh044xConfig
+from mujoco_sim.configs import MujocoSimConfig, XgFlatConfig
 from mujoco_sim.scripts.base.base import MujocoDeploy
 
 
@@ -25,7 +25,7 @@ class _FakeSender:
 
 
 def test_disabled_plotjuggler_does_not_import_data_vis(monkeypatch):
-    deploy = _make_deploy(M20FlatConfig(plotjuggler_enabled=False))
+    deploy = _make_deploy(XgFlatConfig(plotjuggler_enabled=False))
 
     def fail_if_imported(_):
         raise AssertionError("data_vis must not be imported when telemetry is disabled")
@@ -39,7 +39,7 @@ def test_disabled_plotjuggler_does_not_import_data_vis(monkeypatch):
 
 
 def test_enabled_plotjuggler_creates_one_sender_and_sends_data(monkeypatch):
-    deploy = _make_deploy(M20FlatConfig())
+    deploy = _make_deploy(XgFlatConfig())
     module = SimpleNamespace(PlotJugglerUDP=_FakeSender)
     monkeypatch.setattr(
         "mujoco_sim.scripts.base.base.import_module",
@@ -57,7 +57,7 @@ def test_enabled_plotjuggler_creates_one_sender_and_sends_data(monkeypatch):
 
 
 def test_missing_data_vis_warns_and_overrides_runtime_config(monkeypatch):
-    deploy = _make_deploy(M20FlatConfig())
+    deploy = _make_deploy(XgFlatConfig())
 
     def raise_missing(_):
         raise ModuleNotFoundError("No module named 'data_vis'")
@@ -73,7 +73,7 @@ def test_missing_data_vis_warns_and_overrides_runtime_config(monkeypatch):
 
 
 def test_sender_construction_failure_warns_and_disables_telemetry(monkeypatch):
-    deploy = _make_deploy(M20FlatConfig())
+    deploy = _make_deploy(XgFlatConfig())
 
     def fail_to_construct(*_):
         raise OSError("socket unavailable")
@@ -97,7 +97,7 @@ def test_send_failure_warns_once_and_disables_telemetry():
         def send_data(self, name, value):
             raise OSError("network unavailable")
 
-    deploy = _make_deploy(M20FlatConfig())
+    deploy = _make_deploy(XgFlatConfig())
     deploy.plotjuggler_enabled = True
     deploy.plotjuggler = FailingSender()
 
@@ -114,4 +114,4 @@ def test_send_failure_warns_once_and_disables_telemetry():
 
 
 def test_non_wheel_legged_config_disables_plotjuggler_by_default():
-    assert not Wh044xConfig().plotjuggler_enabled
+    assert not MujocoSimConfig.plotjuggler_enabled

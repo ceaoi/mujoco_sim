@@ -1,28 +1,26 @@
 """Deploy the stateless ZG MixActor ONNX policy with manual mode selection."""
 
-import xml.etree.ElementTree as ET
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
 import mujoco
 import numpy as np
 
 from mujoco_sim.configs import ZgGyrateConfig
-from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
-from mujoco_sim.scripts.zb02w_gyrate import Zb02wGyrateDeploy
+from mujoco_sim.scripts.base.base_wl import MujocoDeployWl
 
 
-class ZgGyrateDeploy(Zb02wGyrateDeploy):
-    """Keep gyrate controls/PD while replacing its GRU path with stateless inference."""
+class ZgGyrateDeploy(MujocoDeployWl):
+    deploy_name = "zg_gyrate"
+    num_modes = 3
+    torque_tracking_time = 5.0e-3
+    torque_tracking_fraction = 0.95
 
     def __init__(self, config: ZgGyrateConfig, device="cpu"):
-        Zb02wFlatDeploy.__init__(self, config, device)
+        super().__init__(config, device)
         self._init_tau_response()
         self.mode = 0
         self.model_in = np.zeros(self.num_obs + self.num_modes, dtype=np.float32)
 
     def _reset_control(self):
-        Zb02wFlatDeploy._reset_control(self)
+        super()._reset_control()
         self.tau[:] = 0.0
         self._target_tau[:] = 0.0
         self._tau_response_delta[:] = 0.0
@@ -31,17 +29,70 @@ class ZgGyrateDeploy(Zb02wGyrateDeploy):
 
     def reset(self):
         super().reset()
+        self.data.qpos[2] = 0.62
         self.data.qpos[7 + self.leg_joint_idx] = self.default_angles
         mujoco.mj_forward(self.robot, self.data)
 
+    def _init_tau_response(self):
+        self._target_tau = np.zeros_like(self.tau)
+        self._tau_response_delta = np.zeros_like(self.tau)
+        remaining_fraction = 1.0 - self.torque_tracking_fraction
+        self._tau_response_alpha = np.float32(
+            1.0 - remaining_fraction ** (self.sim_dt / self.torque_tracking_time)
+        )
+
+    def update_tau(self):
+        self._compute_pd_tau(self._target_tau)
+        np.subtract(self._target_tau, self.tau, out=self._tau_response_delta)
+        np.multiply(
+            self._tau_response_delta,
+            self._tau_response_alpha,
+            out=self._tau_response_delta,
+        )
+        np.add(self.tau, self._tau_response_delta, out=self.tau)
+
+        self.send_plotjuggler_data("targ_pos", self.targ_dof_pos)
+        self.send_plotjuggler_data("targ_vel", self.targ_dof_vel)
+        self.send_plotjuggler_data("tau", self.tau)
+
+    def handle_gamepad_events(self):
+        super().handle_gamepad_events()
+        self._update_mode_from_gamepad()
+
+    def _update_mode_from_gamepad(self):
+        """根据模式按键上升沿切换 mode，并保持到下一次模式按键触发。"""
+        if self.gamepad.is_button_rising_edge("X"):
+            mode = 0
+        elif self.gamepad.is_button_rising_edge("Y"):
+            mode = 1
+        elif self.gamepad.is_button_rising_edge("B"):
+            mode = 2
+        else:
+            return
+
+        self.mode = mode
+        print(f"[deploy_mujoco] Policy mode -> {self.mode}")
+
+    @staticmethod
+    def compute_world_ang_vel_z(base_ang_vel, projected_gravity):
+        world_z_base = -projected_gravity
+        return float(np.dot(base_ang_vel, world_z_base))
+
     def update_obs(self):
-        super().update_obs()
+        omega, gravity = self._update_proprioception()
+        self.send_plotjuggler_data("world_ang_vel_z", self.compute_world_ang_vel_z(omega, gravity))
         # Training clips each raw term before scaling; these are the equivalent scaled bounds.
         np.clip(self.obs[:3], -50.0, 50.0, out=self.obs[:3])
         np.clip(self.obs[3:6], -100.0, 100.0, out=self.obs[3:6])
         np.clip(self.obs[6:18], -50.0, 50.0, out=self.obs[6:18])
         np.clip(self.obs[18:34], -3.0, 3.0, out=self.obs[18:34])
         np.clip(self.obs[34:50], -100.0, 100.0, out=self.obs[34:50])
+
+    def update_model_in(self):
+        """在 50 维 policy 观测末尾拼接当前 mode 的 one-hot。"""
+        self.model_in[:self.num_obs] = self.obs
+        self.model_in[self.num_obs:] = 0.0
+        self.model_in[self.num_obs + self.mode] = 1.0
 
     def update_action(self):
         inp = np.ascontiguousarray(self.model_in[None, :], dtype=np.float32)
@@ -59,31 +110,6 @@ class ZgGyrateDeploy(Zb02wGyrateDeploy):
         )
         self.send_plotjuggler_data("actions", self.action)
         self.send_plotjuggler_data("wheel_vel", self.data.qvel[6:][self.wheel_joint_idx])
-
-    def _build_merged_xml(self, robot_xml_path, ball_xml_path, terrain_xml_path=None):
-        self._scene_directory = TemporaryDirectory(prefix="zg_gyrate_")
-        merged = ET.Element("mujoco", model="zg_gyrate")
-        try:
-            for path in (robot_xml_path, ball_xml_path, terrain_xml_path):
-                if path is None:
-                    continue
-                path = Path(path).resolve()
-                root = ET.parse(path).getroot()
-                for asset in root.findall("./asset/*[@file]"):
-                    asset.set("file", str((path.parent / asset.get("file")).resolve()))
-                merged.extend(root)
-            merged_path = Path(self._scene_directory.name) / "scene.xml"
-            ET.ElementTree(merged).write(merged_path, encoding="utf-8")
-            return str(merged_path)
-        except BaseException:
-            self._scene_directory.cleanup()
-            raise
-
-    def _load_model(self, merged_xml_path):
-        try:
-            return super()._load_model(merged_xml_path)
-        finally:
-            self._scene_directory.cleanup()
 
 
 if __name__ == "__main__":

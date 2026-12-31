@@ -3,12 +3,11 @@ from types import SimpleNamespace
 
 import mujoco
 import numpy as np
-import pytest
 
 from mujoco_sim import run_script
 from mujoco_sim.configs import WheelLeggedConfig, XgTsGaitConfig
+from mujoco_sim.scripts.base.base_wl import MujocoDeployWlGait, MujocoDeployWlVel
 from mujoco_sim.scripts.xg_ts_gait import XgTsGaitDeploy
-from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 MINIMAL_MJCF = """
@@ -28,11 +27,11 @@ def test_gait_config_is_the_xg_base():
     config = XgTsGaitConfig()
     assert config.num_obs == 55 and config.is_rnn
     assert config.gait_freq_range == (3.125, 3.125)
-    assert XgTsGaitDeploy.__bases__ == (Zb02wFlatDeploy,)
+    assert XgTsGaitDeploy.__bases__ == (MujocoDeployWlGait,)
 
 
 def test_xg_gait_reset_uses_training_base_height(monkeypatch):
-    monkeypatch.setattr(Zb02wFlatDeploy, "reset", lambda self: None)
+    monkeypatch.setattr(MujocoDeployWlVel, "reset", lambda self: None)
     deploy = object.__new__(XgTsGaitDeploy)
     deploy.data = SimpleNamespace(qpos=np.zeros(23))
     deploy.reset()
@@ -67,7 +66,7 @@ def test_phase_advances_once_per_completed_interval_using_previous_command(monke
             self.cmd[:] = [0.0, 0.2 if self.counter < 80 else 0.0, 0.0]
         self.counter += 1
 
-    monkeypatch.setattr(Zb02wFlatDeploy, "step", parent_step)
+    monkeypatch.setattr(MujocoDeployWlVel, "step", parent_step)
     for _ in range(81):
         deploy.step()
     np.testing.assert_array_equal(policy_phases[0], [0.0, 0.0])
@@ -93,45 +92,13 @@ def test_observation_appends_phases_and_does_not_advance_generator(monkeypatch):
     def parent_observations(self):
         self.obs[:53] = np.arange(53)
 
-    monkeypatch.setattr(Zb02wFlatDeploy, "update_obs", parent_observations)
+    monkeypatch.setattr(MujocoDeployWlVel, "update_obs", parent_observations)
     clock = deploy.gait.clock
     for _ in range(3):
         deploy.update_obs()
     np.testing.assert_array_equal(deploy.obs[:53], np.arange(53))
     np.testing.assert_array_equal(deploy.obs[53:], deploy.gait.observation)
     assert deploy.gait.clock == clock
-
-
-def _policy_values(shapes):
-    return [
-        SimpleNamespace(name=name, shape=list(shape), type="tensor(float)")
-        for name, shape in shapes.items()
-    ]
-
-
-@pytest.mark.parametrize("fault", ["53_dim", "state", "type", "names", "output", "config"])
-def test_signature_rejects_incompatible_models(fault):
-    deploy = object.__new__(XgTsGaitDeploy)
-    deploy.config = XgTsGaitConfig(num_obs=53 if fault == "config" else 55)
-    inputs = _policy_values({
-        "policy_obs": (1, 55), "h_in": (3, 1, 256), "c_in": (3, 1, 256),
-    })
-    outputs = _policy_values({
-        "actions": (1, 16), "h_out": (3, 1, 256), "c_out": (3, 1, 256),
-    })
-    if fault == "53_dim":
-        inputs[0].shape = [1, 53]
-    elif fault == "state":
-        inputs[1].shape = [1, 1, 256]
-    elif fault == "type":
-        inputs[0].type = "tensor(double)"
-    elif fault == "names":
-        inputs[0].name = "obs"
-    elif fault == "output":
-        outputs[0].shape = [1, 12]
-    deploy.policy = SimpleNamespace(get_inputs=lambda: inputs, get_outputs=lambda: outputs)
-    with pytest.raises(ValueError):
-        deploy._validate_student_policy_signature()
 
 
 class ScriptedGamepad:

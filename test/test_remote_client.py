@@ -25,7 +25,7 @@ def test_remote_client_argument_defaults():
 
 def test_remote_client_does_not_accept_filename():
     with pytest.raises(SystemExit):
-        remote_client.main(["--filename=zb02w_rough"])
+        remote_client.main(["--filename=zg_ts_gait"])
 
 
 def test_viewer_readiness_uses_http_status(monkeypatch):

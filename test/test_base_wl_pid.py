@@ -3,11 +3,12 @@ from types import SimpleNamespace
 import numpy as np
 
 from mujoco_sim.configs import (
-    M20FlatConfig,
-    M20RoughConfig,
-    Zb02wFlatConfig,
-    Zb02wRoughConfig,
-    Zb02wTsConfig,
+    XgFallRecConfig,
+    XgFlatConfig,
+    XgTsGaitConfig,
+    ZgFallRecConfig,
+    ZgGyrateConfig,
+    ZgTsGaitConfig,
 )
 from mujoco_sim.scripts.base.base_wl import MujocoDeployWl, wheel_stop_pid
 
@@ -191,7 +192,7 @@ def test_reset_control_clears_wheel_stop_pid_state():
 
 def test_init_control_converts_immutable_config_indices_for_numpy_indexing():
     deploy = object.__new__(MujocoDeployWl)
-    deploy.config = Zb02wFlatConfig(is_rnn=False)
+    deploy.config = XgFlatConfig()
     deploy.ctrl_dt = 0.02
     deploy._make_onnx_session = lambda _: _FakePolicy(np.zeros(16, dtype=np.float32))
 
@@ -209,15 +210,16 @@ def test_init_control_converts_immutable_config_indices_for_numpy_indexing():
 
 def test_wheel_stop_pid_config_is_present_in_all_deployments():
     configs = (
-        M20FlatConfig(),
-        M20RoughConfig(),
-        Zb02wFlatConfig(),
-        Zb02wRoughConfig(),
-        Zb02wTsConfig(),
+        (XgFlatConfig(), True),
+        (XgTsGaitConfig(), True),
+        (ZgTsGaitConfig(), True),
+        (XgFallRecConfig(), False),
+        (ZgFallRecConfig(), False),
+        (ZgGyrateConfig(), False),
     )
 
-    for config in configs:
-        assert config.wheel_stop_pid_enabled is isinstance(config, Zb02wTsConfig)
+    for config, enabled in configs:
+        assert config.wheel_stop_pid_enabled is enabled
         assert isinstance(config.wheel_stop_pid_kp, float)
         assert isinstance(config.wheel_stop_pid_ki, float)
         assert isinstance(config.wheel_stop_pid_kd, float)

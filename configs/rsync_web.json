@@ -127,6 +127,12 @@
         },
         {
           "id": "zb5090-sync-1",
+          "name": "proj/velocity_zg",
+          "local_path": "/home/chensj/proj/isaac_ws/proj/velocity_zg",
+          "remote_path": "/home/chensj/proj/isaac_ws/proj/velocity_zg"
+        },
+        {
+          "id": "zb5090-sync-2",
           "name": "wl_locox",
           "local_path": "/home/chensj/proj/isaac_ws/wl_locox",
           "remote_path": "/home/chensj/proj/isaac_ws/wl_locox"

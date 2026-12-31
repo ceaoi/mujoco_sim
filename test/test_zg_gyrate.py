@@ -8,7 +8,7 @@ import pytest
 
 from mujoco_sim import run_script
 from mujoco_sim.configs import ZgGyrateConfig
-from mujoco_sim.scripts.zb02w_gyrate import Zb02wGyrateDeploy
+from mujoco_sim.scripts.base.base_wl import MujocoDeployWl
 from mujoco_sim.scripts.zg_gyrate import ZgGyrateDeploy
 from mujoco_sim.utils.gamepad_pygame import Gamepad
 
@@ -76,7 +76,7 @@ def test_config_joint_mapping_and_default_pose(deploy):
     np.testing.assert_allclose(deploy.data.qpos[2], 0.62)
     np.testing.assert_array_equal(deploy.data.qvel, 0)
     assert not hasattr(deploy, "h_in") and not hasattr(deploy, "c_in")
-    assert ZgGyrateDeploy.update_tau is Zb02wGyrateDeploy.update_tau
+    assert ZgGyrateDeploy.__bases__ == (MujocoDeployWl,)
     assert ZgGyrateDeploy.torque_tracking_time == 0.005
 
 
@@ -140,7 +140,7 @@ def test_mode_buttons_hold_and_reset_without_hidden_states(deploy):
         np.testing.assert_array_equal(buffer, 0)
 
 
-def test_inherited_torque_response_reaches_95_percent_after_five_milliseconds(deploy):
+def test_torque_response_reaches_95_percent_after_five_milliseconds(deploy):
     deploy.targ_dof_pos = deploy.default_angles + 0.01
     deploy.targ_dof_vel[:] = 1.0
     for _ in range(round(deploy.torque_tracking_time / deploy.sim_dt)):

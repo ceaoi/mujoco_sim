@@ -12,13 +12,14 @@ from mujoco_sim.configs import (
     WheelLeggedConfig,
     ZgTsGaitConfig,
 )
-from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
+from mujoco_sim.scripts.base.base_wl import MujocoDeployWlGait, MujocoDeployWlVel
 from mujoco_sim.scripts.zg_ts_gait import ZgTsGaitDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 
 def test_config_and_real_model_joint_mapping():
     config = ZgTsGaitConfig()
+    assert ZgTsGaitDeploy.__bases__ == (MujocoDeployWlGait,)
     assert ZgTsGaitConfig.__bases__ == (WheelLeggedConfig,)
     assert config.policy_path == PROJECT_ROOT / "logs/rsl_rl/zg_student/1_exported/policy.onnx"
     assert config.xml_path == PROJECT_ROOT / "wl_locox/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml"
@@ -34,13 +35,13 @@ def test_config_and_real_model_joint_mapping():
     assert config.num_obs == 55 and config.num_actions == 16 and config.is_rnn
     assert config.num_actions_pos == 12 and config.num_obs_hist == 10
     assert config.cmd_init == (0.0, 0.0, 0.0)
-    assert config.cmd_range == (4.0, 1.5, 1.5)
+    assert config.cmd_range == (7.5, 1.0, 1.5)
     assert config.cmd_deadzone == (0.0001, 0.01, 0.01)
-    assert config.max_command_rate == (5.0, 5.0, 5.0)
+    assert config.max_command_rate == (10.0, 4.0, 4.0)
     assert config.wheel_action_vel_deadzone == 0.0
-    assert not config.wheel_stop_pid_enabled
-    assert (config.wheel_stop_pid_kp, config.wheel_stop_pid_ki, config.wheel_stop_pid_kd) == (1.0, 2.0, 0.00005)
-    assert config.wheel_stop_pid_output_limit == 20.0
+    assert config.wheel_stop_pid_enabled
+    assert (config.wheel_stop_pid_kp, config.wheel_stop_pid_ki, config.wheel_stop_pid_kd) == (0.05, 0.1, 0.00005)
+    assert config.wheel_stop_pid_output_limit == 1.0
     assert config.gait_freq_range == (1.2, 2.0)
     assert config.gait_command_threshold == 0.01
     assert config.gait_turning_speed_threshold == 2.0
@@ -92,8 +93,8 @@ def test_policy_timing_and_observation_order_use_completed_interval_command(monk
             observed.append(self.obs.copy())
         self.counter += 1
 
-    monkeypatch.setattr(Zb02wFlatDeploy, "update_obs", parent_observations)
-    monkeypatch.setattr(Zb02wFlatDeploy, "step", parent_step)
+    monkeypatch.setattr(MujocoDeployWlVel, "update_obs", parent_observations)
+    monkeypatch.setattr(MujocoDeployWlVel, "step", parent_step)
     for _ in range(81):
         deploy.step()
     assert len(observed) == 3

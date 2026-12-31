@@ -53,6 +53,7 @@ class XgTsGaitConfig(WheelLeggedConfig):
     is_rnn: bool = True
 
     gait_freq_range: tuple[float, float] = (3.125, 3.125)
+    gait_yaw_weight: float = 1.0
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0
 

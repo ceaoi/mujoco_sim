@@ -1,50 +1,21 @@
 # MuJoCo Sim
 
-`mujoco_sim` 用于把训练得到的 ONNX 运动策略部署到 MuJoCo，并通过 Xbox 类手柄实时控制机器人。当前包含 M20、ZB02W、XG 三类轮足机器人，以及 WH044X 四轮转向底盘；M20 和 ZB02W 均提供平地、粗糙地形入口，ZB02W 还提供多模式 GRU MoE、student 策略和深度相机入口，XG 提供 student 策略入口。
-
-仿真启动时会把机器人模型、弹丸模型以及可选地形合并成 `tmp_merged.xml`，随后以 MuJoCo 仿真步长运行。控制器每隔 `control_decimation` 个仿真步更新一次；当前入口的控制周期均为 20 ms（50 Hz）。
+`mujoco_sim` 用于在 MuJoCo 中部署 XG 和 ZG 轮足机器人的 ONNX 运动策略，可通过 Xbox 类手柄控制。六个入口均在临时目录合并机器人、弹丸和可选地形，加载后清理场景文件。控制周期为 20 ms（50 Hz）。
 
 ## 支持的入口
 
 | `--filename` | 机器人 / 场景 | 配置类 | 控制方式 |
 |---|---|---|---|
-| `m20_flat` | M20 / 平地 | `M20FlatConfig` | RNN ONNX 策略；腿位置 PD + 轮速度 PD |
-| `m20_rough` | M20 / 台阶地形 | `M20RoughConfig` | RNN ONNX 策略；额外合并 `rough_stairs.xml` |
-| `zb02w_flat` | ZB02W / 平地 | `Zb02wFlatConfig` | RNN ONNX 策略；腿位置 PD + 轮速度 PD |
-| `zb02w_rough` | ZB02W / 台阶地形 | `Zb02wRoughConfig` | RNN ONNX 策略；额外合并 `rough_stairs.xml` |
-| `zb02w_gyrate` | ZB02W / 平地多模式 | `Zb02wGyrateConfig` | GRU 编码的 residual MoE 策略；X / Y / B 选择 mode |
+| `xg_flat` | XG / 平地 | `XgFlatConfig` | 55 维前馈策略，包含两维步态相位 |
 | `zg_gyrate` | ZG / 平地多模式 | `ZgGyrateConfig` | 无状态 MixActor；50 维 policy + 3 维 mode，X / Y / B 切换 |
-| `zb02w_upright` | ZB02W / 平地起身多模式 | `Zb02wUprightConfig` | 双 GRU residual MoE 策略；X / Y / B 选择 mode |
-| `zb02w_ts` | ZB02W / 台阶地形 | `Zb02wTsConfig` | student RNN ONNX 策略；启用轮子静止 PID |
-| `zb02w_depth` | ZB02W / 台阶地形 | `Zb02wDepthConfig` | TS 控制逻辑；固定式 64×36 深度相机和 Matplotlib 预览 |
 | `xg_ts_gait` | XG / 台阶地形 | `XgTsGaitConfig` | 55 维 student RNN；53 维本体观测 + 2 维 gait phase |
 | `xg_fall_rec` | XG / 四类跌倒恢复地形 | `XgFallRecConfig` | 50 维 LSTM student；Y 激活，reset 后零力矩自由下落 |
 | `zg_fall_rec` | ZG / 四类跌倒恢复地形 | `ZgFallRecConfig` | 50 维 LSTM student；ZG PD 与力矩上限，Y 激活 |
 | `zg_ts_gait` | ZG / 台阶地形 | `ZgTsGaitConfig` | 55 维 student RNN；gait 重置时 sin/cos 均为零 |
-| `wh044x` | WH044X / 平地 | `Wh044xConfig` | C++ `chassis` 运动学解算；直接写入转向和轮速 actuator control |
 
 ## 工作区与外部资源
 
-配置类使用 `pathlib.Path` 根据 `mujoco_sim` 和项目根目录直接构造绝对路径。默认配置依赖如下工作区布局：
-
-```text
-projLab/
-├── xg_lab/
-│   ├── mujoco_sim/                         # 本项目
-│   ├── logs/rsl_rl/.../policy.onnx         # M20 / ZB02W / XG 导出的策略
-│   ├── source/.../zb02w/mjcf/mjcf/zb02w.xml
-│   ├── robots/wh044x/mjcf/wh044x_generated.xml  # WH044X，需另行提供
-│   └── build/chassis*.so                   # WH044X C++ Python 扩展，需另行构建
-└── wl_loco/wl_loco/assets/robots/xg/mjcf/mjcf/xg.xml
-```
-
-- M20 的 MJCF 和 mesh 已包含在 `mujoco_sim/robots/M20_mjcf/`。
-- ZB02W 的 MJCF 默认从主工作区的 `source/` 目录读取。
-- XG 的 MJCF 默认从相邻 `wl_loco` 仓库读取。`xg_ts_gait` 在临时目录合并 XML，支持外部资源只读；旧入口仍会在机器人目录生成 `tmp_merged.xml`。
-- M20、ZB02W、XG 的 ONNX 策略默认从主工作区的 `logs/rsl_rl/` 读取；`xg_ts_gait` 需要先导出 `logs/rsl_rl/xg_student/1_exported/policy.onnx`。
-- WH044X 还要求 `Wh044xConfig` 中的 `xml_path` 和 `chassis_build_dir` 指向有效资源。
-
-如果本地目录不同，请继承对应配置类并覆盖 `policy_path`、`xml_path`、`terrain_xml_path` 或 `chassis_build_dir`。除 `xg_ts_gait`、`zg_ts_gait`、`xg_fall_rec`、`zg_fall_rec` 和 `zg_gyrate` 外，机器人 XML 所在目录必须可写，因为启动时会在该目录生成临时的 `tmp_merged.xml`。
+配置根据工作区根目录构造绝对路径。策略位于 `logs/rsl_rl/<任务>/1_exported/policy.onnx`，机器人位于 `wl_locox/wl_loco/assets/robots/`。XG 使用 `xg/mjcf/mjcf/xg.xml`，ZG 使用 `zg/mjcf/mjcf/zb02w.xml`。如需自定义路径，实例化配置时传入 `policy_path`、`xml_path` 或 `terrain_xml_path`。
 
 ## 安装
 
@@ -56,10 +27,9 @@ conda activate ms
 pip install -r mujoco_sim/requirements.txt
 ```
 
-基础依赖包括 `mujoco>=3.9.0`、`numpy`、`onnxruntime`、`pygame`、`matplotlib` 和 `mjviser`。MuJoCo 3.9 提供左上角 Base 状态 HUD 和深度离屏渲染使用的接口；mjviser/Viser 用于远程 Web 可视化。此外还需要准备：
+基础依赖见 `requirements.txt`。mjviser/Viser 用于远程 Web 可视化。
 
 - PlotJuggler 遥测（可选）：需要发送调试数据时安装 [`data_vis`](https://github.com/ceaoi/data_vis)。未开启遥测时不会导入该包；开启但包或 UDP socket 不可用时会告警并自动关闭遥测，不影响仿真继续运行。
-- WH044X：编译可被 Python 导入的 `chassis` 扩展，并更新 `chassis_build_dir`。
 - MuJoCo viewer 需要图形显示环境；手柄默认按 Linux 下常见的 Xbox 类控制器映射读取。
 
 ## 运行
@@ -67,29 +37,12 @@ pip install -r mujoco_sim/requirements.txt
 以下命令均从项目根目录（"mujoco_sim/.."）执行：
 
 ```bash
-# M20
-python mujoco_sim/run_script.py --filename=m20_flat
-python mujoco_sim/run_script.py --filename=m20_rough
-
-# ZB02W
-python mujoco_sim/run_script.py --filename=zb02w_flat
-python mujoco_sim/run_script.py --filename=zb02w_rough
-python mujoco_sim/run_script.py --filename=zb02w_gyrate
-python mujoco_sim/run_script.py --filename=zb02w_upright
-python mujoco_sim/run_script.py --filename=zb02w_ts
-python mujoco_sim/run_script.py --filename=zb02w_depth
-
-# XG
+python mujoco_sim/run_script.py --filename=xg_flat
 python mujoco_sim/run_script.py --filename=xg_ts_gait
-conda run -n xg_lab python mujoco_sim/run_script.py --filename=xg_ts_gait
-uv run python mujoco_sim/run_script.py --filename=xg_fall_rec
-
-# ZG
-uv run python mujoco_sim/run_script.py --filename=zg_ts_gait
-uv run python mujoco_sim/run_script.py --filename=zg_fall_rec
-
-# WH044X（需要外部模型和 chassis 扩展）
-python mujoco_sim/run_script.py --filename=wh044x
+python mujoco_sim/run_script.py --filename=xg_fall_rec
+python mujoco_sim/run_script.py --filename=zg_ts_gait
+python mujoco_sim/run_script.py --filename=zg_fall_rec
+python mujoco_sim/run_script.py --filename=zg_gyrate
 ```
 
 `--filename` 可以省略 `.py`。入口只会从 `mujoco_sim/scripts/` 中查找脚本，不接受任意文件路径。
@@ -148,9 +101,9 @@ reset 不重新生成地形，也不切换难度。
 
 ### ZG 两维 gait phase 学生
 
-`zg_ts_gait` 使用 `ZgTsGaitConfig`，继承 XG gait 部署流程，默认加载：
+`zg_ts_gait` 使用 `ZgTsGaitConfig` 和公共基类 `MujocoDeployWlGait`。默认资源如下。
 
-- 机器人：`wl_loco/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml`。
+- 机器人：`wl_locox/wl_loco/assets/robots/zg/mjcf/mjcf/zb02w.xml`。
 - 学生策略：`logs/rsl_rl/zg_student/1_exported/policy.onnx`。
 - 地形：`mujoco_sim/assets/terrains/rough_stairs.xml`。
 
@@ -159,39 +112,20 @@ reset 不重新生成地形，也不切换难度。
 `actions (1,16)`、`h_out/c_out (3,1,256)`。观测顺序为
 `[policy(53), sin(2πt/T), cos(2πt/T)]`，最后两维不减 `0.5`。
 
-ZG 的 gait 周期为 `0.36 s`，策略周期为 `20 ms`（仿真步长 `0.0005 s`，
+ZG 的步频随横向和转向指令在 1.2–2.0 Hz 之间变化，策略周期为 20 ms（仿真步长 0.0005 s，
 decimation `40`）；腿部位置 PD 为 `160 / 3`，轮速 PD 为 `0 / 0.5`，
 仿真重置高度为 `0.62 m`。`ZgTsGaitConfig` 直接继承公共 `WheelLeggedConfig`，
-独立定义 ZG 的关节映射、动作缩放、手柄、停车 PID 和 gait 参数；停车 PID 默认关闭。
+独立定义 ZG 的关节映射、动作缩放、手柄、停车 PID 和 gait 参数；停车 PID 默认开启。
 远程连接与遥测使用公共基类默认值，修改 XG 配置不会改变 ZG 参数。
 如果根目录 uv 环境尚未安装手柄依赖，可使用
 `uv run --with pygame python mujoco_sim/run_script.py --filename=zg_ts_gait` 临时补齐依赖后启动。
 
-gait 使用整数 `walk_mode`，按训练端三态设计加入部署侧运动触发：
-
-| 模式 | 判定 |
-|---|---|
-| `1` | `abs(cmd_y) > 0.01`、转向且 `abs(cmd_x) < 2.0`、`abs(COM vy) > 0.75 m/s`，或任一额外运动触发成立 |
-| `2` | 不满足 mode 1，且转向指令 `abs(cmd_yaw) > 0.01` |
-| `0` | 其余情况 |
-
-额外运动触发保留为 `abs(COM ay) > 5.0 m/s²`、`abs(wx) > 0.5 rad/s` 或
-`abs(wz) > 0.5 rad/s`；pitch 角速度不触发。mode 1 优先，因此高速转向在运动触发时
-仍进入 mode 1，否则进入 mode 2。COM 线速度和加速度都转换到机体坐标系后使用。
-`gait_lateral_velocity_threshold=0.75`、`gait_turning_speed_threshold=2.0` 可在 ZG 配置中调整。
-
-mode 1 持续推进时钟；mode 0、2 在旧时钟 `<= dt` 时将时钟和相位置零，
-否则先推进并对周期取余，完成当前周期后停止。初始状态和显式重置为 mode 0，输出 `[0,0]`。
-运行中自然绕回零点时 cos 保持为 1。相位更新与训练端一致，额外加速度/角速度触发为部署侧扩展。
-
-首次策略调用读取重置相位；后续每个已完成控制区间只更新一次 gait，使用该区间的指令，
-再读取新指令并执行下一次策略推理。重复读取观测不推进时钟，仿真重置同时清空 gait 和 LSTM 状态。
-现有 `xg_ts_gait` 的触发和重置行为保持原样。
+横向指令绝对值超过 0.01，或转向指令绝对值超过 0.01 且前进速度指令绝对值小于 2.0 时，步态时钟持续推进。退出该模式后，时钟在半周期边界归零。ZG 计算步频时使用的转向权重为 0.5，XG 为 1.0。
 
 ### XG 两维 gait phase 学生
 
-`xg_ts_gait` 直接继承共享的 `Zb02wFlatDeploy` 控制和观测组装，默认加载
-`logs/rsl_rl/xg_student/1_exported/policy.onnx`。启动时检查 ONNX 接口：
+`xg_ts_gait` 通过 `MujocoDeployWlGait` 组装观测，默认加载
+`logs/rsl_rl/xg_student/1_exported/policy.onnx`。该模型的 ONNX 接口为
 `policy_obs (1,55)`、`h_in/c_in (3,1,256)`，输出
 `actions (1,16)`、`h_out/c_out (3,1,256)`。
 
@@ -228,7 +162,7 @@ python -m mujoco_sim.utils.gamepad_pygame --index 0 --hz 20
 
 ## Base 状态 HUD
 
-使用原生 MuJoCo viewer 时，所有继承 `MujocoDeploy` 的入口都会在界面左上角显示 Base 状态，无需增加额外配置。远程 mjviser 模式不显示该原生 HUD。默认 Base 是合并模型中第一个 `<freejoint/>` 所属的 body；当前 M20、ZB02W、XG 和 WH044X 均先合并机器人、再合并弹丸，因此会选择机器人 Base，而不是弹丸的 free joint。
+使用原生 MuJoCo viewer 时，所有继承 `MujocoDeploy` 的入口都会在界面左上角显示 Base 状态，无需增加额外配置。远程 mjviser 模式不显示该原生 HUD。默认 Base 是合并模型中第一个 `<freejoint/>` 所属的 body；当前 XG 和 ZG 均先合并机器人、再合并弹丸，因此会选择机器人 Base，而不是弹丸的 free joint。
 
 HUD 以固定 20 Hz 刷新，数值保留三位小数；相机和 viewer 画面同步仍保持原有频率。当前 `simulation_dt=0.0005 s` 时，每 100 个仿真步更新一次 HUD。显示字段如下：
 
@@ -251,22 +185,21 @@ HUD 以固定 20 Hz 刷新，数值保留三位小数；相机和 viewer 画面�
 | L2 | 重置仿真和控制器状态 |
 | R2 | 切换跟随 / 固定相机 |
 | A | 从机器人周围生成一个以 6 m/s 撞向机体的弹丸 |
-| X | `zb02w_gyrate` / `zb02w_upright`：选择 mode 0 |
-| Y | `zb02w_gyrate` / `zb02w_upright`：选择 mode 1 |
-| B | `zb02w_gyrate` / `zb02w_upright`：选择 mode 2 |
-| R1 | 仅 WH044X：在 3 个 chassis 模式间循环切换 |
+| X | `zg_gyrate`：选择 mode 0 |
+| Y | `zg_gyrate`：选择 mode 1 |
+| B | `zg_gyrate`：选择 mode 2 |
 
-实际速度范围由对应配置的 `cmd_range` 决定。M20 和 ZB02W 还会按 `max_command_rate` 对指令变化率限幅。
+速度范围由 `cmd_range` 决定，指令变化率由 `max_command_rate` 限制。
 
 默认 pygame 映射位于 `utils/gamepad_pygame.py`。不同手柄或操作系统的轴编号可能不同，需要调整 `axis_map` / `button_map`。
 
 ### SSH 远程操作与 Web 可视化
 
-远程模式使用 TCP 端口 `5555` 接收本地物理手柄状态，并在 `8080` 启动 mjviser Web 服务。两个服务默认只监听远端回环地址。先把目标入口创建配置的代码改为启用统一远程模式：
+远程模式使用 TCP 端口 `5555` 接收本地物理手柄状态，并在 `28080` 启动 mjviser Web 服务。两个服务默认只监听远端回环地址。先把目标入口创建配置的代码改为启用统一远程模式：
 
 ```python
-config = Zb02wRoughConfig(remote_enabled=True)
-deploy = Zb02wRoughDeploy(config)
+config = ZgTsGaitConfig(remote_enabled=True)
+deploy = ZgTsGaitDeploy(config)
 ```
 
 然后在本地建立 SSH 隧道，并在打开的远端 shell 中启动仿真：
@@ -274,10 +207,10 @@ deploy = Zb02wRoughDeploy(config)
 ```bash
 ssh \
     -L 5555:127.0.0.1:5555 \
-    -L 28080:127.0.0.1:28080 \
+    -L 8080:127.0.0.1:28080 \
     user@server
 
-python mujoco_sim/run_script.py --filename=zb02w_rough
+python mujoco_sim/run_script.py --filename=zg_ts_gait
 ```
 
 最后在本地另一个终端启动统一客户端。它会持续发送手柄状态，等待 SSH 转发后的 Web 服务可用，并自动打开 `http://127.0.0.1:8080`：
@@ -293,9 +226,9 @@ python mujoco_sim/remote_client.py \
 
 `remote_client.py` 不需要 `--filename` 或本地 XML：模型与实时状态由远端仿真直接交给 mjviser，再由浏览器通过 HTTP/WebSocket 接收。无图形桌面或不希望自动打开浏览器时增加 `--no-browser`，然后手动访问上述 URL。
 
-远端通过 `run_script.py` 启动时，如果进程没有 `DISPLAY` 且未显式设置 `MUJOCO_GL`，入口会在导入 MuJoCo 前自动选择 `MUJOCO_GL=egl`。因此 `zb02w_depth` 的离屏深度渲染无需再在命令前手动添加该环境变量；已有的显式 `MUJOCO_GL` 设置不会被覆盖。
+无显示环境下，`run_script.py` 会在导入 MuJoCo 前设置 `MUJOCO_GL=egl`，并保留已有的显式设置。
 
-发送内容是完整手柄状态，不仅包含三维速度指令，还包含 L2/R2、A/B/X/Y、L1/R1、DPadLeft/DPadRight（协议 v2），因此重置、相机跟随、弹丸、地形切换、gyrate mode 和 WH044X chassis mode 均可远程操作。客户端与服务端需一起更新。Web 场景以 30 Hz 更新，并提供相机、显示图层、接触和几何选项，但不从浏览器暂停、单步或重置仿真。手柄 TCP 断开时远端会保持最后收到的状态并等待客户端重连，不会自动归零；运动中的机器人可能因此继续运动。
+发送内容是完整手柄状态，不仅包含三维速度指令，还包含 L2/R2、A/B/X/Y、L1/R1、DPadLeft/DPadRight（协议 v2），因此重置、相机跟随、弹丸、地形切换、gyrate mode 均可远程操作。客户端与服务端需一起更新。Web 场景以 30 Hz 更新，并提供相机、显示图层、接触和几何选项，但不从浏览器暂停、单步或重置仿真。手柄 TCP 断开时远端会保持最后收到的状态并等待客户端重连，不会自动归零；运动中的机器人可能因此继续运动。
 
 Viser 在端口被占用时会尝试其他端口，但远程模式要求实际端口必须与 `remote_viewer_port` 一致，否则会停止 Web 服务并报错，避免与固定 SSH 隧道失配。
 
@@ -317,9 +250,9 @@ run_script.py
 
 - `MujocoDeploy`：接收 `MujocoSimConfig` 配置对象，统一管理可选 PlotJuggler 发送器，并负责合并 XML、创建 MuJoCo model/data、处理手柄、相机、重置、弹丸和实时仿真循环。
 - `MujocoDeployWl`：使用 ONNX Runtime 的 CPU provider 推理，支持普通策略和带 `h_in/c_in` 的 RNN 策略，并把 16 维动作拆分为 12 个腿关节位置目标和 4 个轮关节速度目标。
-- `Zb02wGyrateDeploy`：在 50 维 policy 观测后拼接 mode one-hot，并单独维护 GRU 的 `h_in/h_out`；不使用通用基类面向 LSTM 的 `h_in/c_in` 路径。
-- `Zb02wUprightDeploy`：复用多模式切换和扭矩响应，在 53 维 policy 观测后拼接 mode one-hot，并维护 routing encoder 与 latent estimator 的两组 GRU hidden state。
-- `MujocoDeployWh`：轻量扩展点；WH044X 的底盘模式切换和运动学控制实现在 `scripts/wh044x.py`。
+- `MujocoDeployWlVel` 组装 53 维观测，`MujocoDeployWlGait` 追加两维步态相位。
+- `MujocoDeployWlFallRec` 负责地形、随机重置、策略激活与力矩限幅。
+- `ZgGyrateDeploy` 直接继承 `MujocoDeployWl`，自行处理模式选择、无状态推理和力矩响应。
 
 ## ZG 无状态多模式 MixActor
 
@@ -341,111 +274,24 @@ ONNX 输入只有 `obs: float32[1, 53]`，输出只有 `actions: float32[1, 16]`
 默认关节角与当前 ZG 训练资产一致，包括 hip 的 `(-0.05, 0.05, -0.05, 0.05)`。
 观测按训练顺序裁剪、缩放；原始动作先限制为 ±100，再按腿位置 ×0.5、轮速 ×20 处理。
 位置和轮速目标限制为 ±100，轮速额外应用 `0.01 rad/s` 连续死区。
-复用旧 gyrate 的 PD 和 5 ms 达到 95% 的力矩响应；不调整 MJCF 力矩上限或复现训练的随机执行器延迟。
+使用公共轮足 PD 和 5 ms 达到 95% 的力矩响应；不调整 MJCF 力矩上限或复现训练的随机执行器延迟。
 控制周期为 `0.0005 × 40 = 0.02 s`。重置到高度 0.62、默认腿部关节角和零速度。
-
-## ZB02W 多模式 GRU MoE 策略
-
-`zb02w_gyrate` 默认加载 `logs/rsl_rl/gyrate/1_exported/policy.onnx`。当前导出模型采用固定 batch size 1，ONNX 接口如下：
-
-| 类型 | 名称 | 形状 | 说明 |
-|---|---|---|---|
-| 输入 | `obs` | `(1, 53)` | 50 维 policy 观测后拼接 3 维 mode one-hot |
-| 输入 | `h_in` | `(1, 1, 256)` | 单层 GRU encoder 的 hidden state |
-| 输出 | `actions` | `(1, 16)` | 12 个腿关节动作和 4 个轮子动作 |
-| 输出 | `h_out` | `(1, 1, 256)` | 下一控制步使用的 GRU hidden state |
-
-mode one-hot 的顺序与训练端一致：
-
-| mode | 按键 | one-hot | 含义 |
-|---|---|---|---|
-| 0 | X | `[1, 0, 0]` | still |
-| 1 | Y | `[0, 1, 0]` | gyrate |
-| 2 | B | `[0, 0, 1]` | upright |
-
-启动和仿真重置后 mode 均为 0。按键使用上升沿切换，松开后会保持当前 mode，直到按下另一个模式键；切换 mode 不会清空 GRU hidden state。仿真重置会同时把 mode 恢复为 0，并把 hidden state 清零。
-
-### Upright 双 GRU ONNX 接口
-
-`zb02w_upright` 默认加载 `logs/rsl_rl/su_flat_student/1_exported/policy.onnx`。53 维 policy 观测由角速度、重力投影、腿关节位置、全部关节速度、上一动作和速度指令组成，再拼接 3 维 mode one-hot。导出模型采用固定 batch size 1：
-
-| 类型 | 名称 | 形状 | 说明 |
-|---|---|---|---|
-| 输入 | `obs` | `(1, 56)` | 53 维 policy 观测后拼接 3 维 mode one-hot |
-| 输入 | `routing_h_in` | `(1, 1, 256)` | routing encoder GRU hidden state |
-| 输入 | `estimator_h_in` | `(1, 1, 256)` | latent estimator GRU hidden state |
-| 输出 | `actions` | `(1, 16)` | 12 个腿关节动作和 4 个轮子动作 |
-| 输出 | `routing_h_out` | `(1, 1, 256)` | 下一控制步使用的 routing encoder hidden state |
-| 输出 | `estimator_h_out` | `(1, 1, 256)` | 下一控制步使用的 latent estimator hidden state |
-
-模式切换规则与 `zb02w_gyrate` 相同。切换时两组状态均由策略连续更新；仿真重置时全部清零。
-
-### Upright TS 复杂地形 LSTM 策略
-
-`zb02w_upright_ts` 继承 `Zb02wUprightDeploy`，运行训练端 `teacher_moe.py` 中
-`StudentMoEActor` 导出的策略。默认模型为
-`logs/rsl_rl/su_terrain_mix/1_exported/policy.onnx`，默认加载
-`assets/terrains/rough_stairs.xml` 中的多组台阶、斜坡和高平台；机器人从原点平地开始。
-
-```bash
-conda run -n abt_wl python mujoco_sim/run_script.py --filename zb02w_upright_ts
-```
-
-| 类型 | 名称 | 形状 | 说明 |
-|---|---|---|---|
-| 输入 | `obs` | `(1, 98)` | `[policy 45, foot_height 6, privileged 45, mode 2]` |
-| 输入 | `h_in` / `c_in` | `(3, 1, 256)` | student LSTM 的 hidden / cell state |
-| 输出 | `actions` | `(1, 8)` | 6 个腿位置动作和 2 个后轮速度动作 |
-| 输出 | `h_out` / `c_out` | `(3, 1, 256)` | 下一控制步的 LSTM 状态 |
-
-45 维本体观测顺序为角速度3维、重力投影3维、腿关节相对位置12维、关节速度16维、
-上一动作8维和速度指令3维。导出图只读取 `obs[:, :45]` 和 `obs[:, 96:]`，
-中间51维保持零，无需地形扫描或 privileged 状态估计。
-
-X 选择 mode0 `[1, 0]`，Y 选择 student mode1 `[0, 1]`，B 不切换模式。
-启动和重置后均为 mode0；切换时 LSTM 状态持续更新，重置时 `h/c`、动作和扭矩响应缓存清零。
-控制周期为10 ms（仿真步长0.5 ms、decimation 20），保留 upright 的手柄、扭矩响应和可视化。
-
-前6个策略动作依次控制 `FL/FR/RL/RR thigh` 和 `RL/RR calf`，乘以0.5并加默认角度；
-4个hip和2个前calf保持默认角度。后2个动作控制后轮，乘以20后应用0.01速度死区，
-前轮速度目标为零。目标计算前动作裁剪到 `[-100, 100]`，观测仍保留原始8维动作。
-物理控制使用完整12维腿位置目标、4维轮速目标及16维执行器扭矩。
-固定腿关节的刚度为300，其余腿关节160，腿部阻尼3，轮速阻尼0.5。
-
-路径可通过 `Zb02wUprightTsConfig(policy_path=..., terrain_xml_path=...)` 覆盖。
-此入口要求上述 student ONNX 接口，文件缺失或接口不匹配会直接报错。
 
 ## PlotJuggler 遥测
 
-轮足配置默认设置 `plotjuggler_enabled=True`，使用单个 `PlotJugglerUDP("127.0.0.1", 5005)` 发送 `actions`、`wheel_vel`、`cmd`、`obs`、`targ_pos`、`targ_vel` 和 `tau`。WH044X 与通用配置默认关闭。
+轮足配置默认设置 `plotjuggler_enabled=True`，使用单个 `PlotJugglerUDP("127.0.0.1", 5005)` 发送 `actions`、`wheel_vel`、`cmd`、`obs`、`targ_pos`、`targ_vel` 和 `tau`。通用配置默认关闭。
 
 不需要遥测或未安装 `data_vis` 时，可显式关闭：
 
 ```python
-config = M20FlatConfig(plotjuggler_enabled=False)
+config = XgFlatConfig(plotjuggler_enabled=False)
 ```
 
 关闭状态不会导入 `data_vis`。如果启用后导入、创建发送器或发送数据失败，`MujocoDeploy` 会发出一次 warning，将运行时开关以及 `self.config.plotjuggler_enabled` 更新为 `False`，随后停止发送但保持控制和仿真运行。
 
-## ZB02W 深度相机
-
-`zb02w_depth` 继承 `zb02w_ts` 的本体观测、student ONNX 推理和停车 PID，同时使用 MuJoCo 固定相机采集深度。student ONNX 每个控制步接收 `policy_obs (1, 53)`、最近一次采集的 `depth_image (1, 1, 36, 64)` 以及 `h_in/c_in (3, 1, 256)`，并把输出的 `h_out/c_out` 作为下一步循环状态。
-
-默认相机固定在 `base_link`，相对位置为 `(0.375, 0.0175, 0.10225) m`，以 60 Hz 输出 64×36 深度图；垂直 FOV 为 47.83°，有效范围为 0.05–3.0 m，绝对近裁剪距离为 0.05 m。`depth_camera_quat` 使用训练端的 `wxyz` 姿态约定，其中 `+X` 为前向、`+Z` 为上方；模型初始化时会自动复合固定轴对齐，将 MuJoCo/OpenGL 相机的本地 `-Z` 观察轴对齐到训练端 `+X`。因此配置中的纯 `+Y` pitch 45° 最终会让相机朝机器人前方并向下 45°。
-
-运行时提供两个数组：
-
-- `depth_image_metric`：形状 `(36, 64)`，单位为米并裁剪到 `[0.3, 3.0]`；
-- `depth_image`：形状 `(1, 1, 36, 64)`，近处为 1、远处为 0，直接输入 student ONNX 的深度编码器。
-- `depth_points_world`：形状 `(N, 3)`，将有效深度按 `depth_pointcloud_stride` 下采样并反投影到 MuJoCo 世界坐标系，单位为米。
-
-Matplotlib 窗口使用 `turbo` 伪彩色显示近远变化，默认以 10 Hz 刷新，并通过最近邻插值将 64×36 预览放大 4 倍至 256×144；颜色映射仍使用完整的 `depth_min`–`depth_max` 范围，不改变深度数据。二维预览的刷新周期独立于默认 60 Hz 的深度采集。MuJoCo 3D viewer 默认同时用红色球体显示深度点云。点云采用相机 `+X` 向右、`+Y` 向上、`-Z` 向前的坐标约定，并通过 `points_camera @ R_world_camera.T + camera_position` 转换到世界坐标。无命中或达到 `depth_max` 的像素不会生成点。
-
-可以分别通过 `depth_camera_display=False` 和 `depth_pointcloud_display=False` 关闭二维窗口或三维点云。若 Matplotlib 交互式 GUI 后端不可用，二维窗口会告警并自动关闭，三维点云与深度采集不受影响。深度入口始终需要可用的 MuJoCo OpenGL 渲染后端；仅关闭预览窗口时可使用 EGL 等离屏后端。相机通过 `MjSpec` 动态加入编译模型，不会修改原始 ZB02W MJCF。
-
 ## 轮子静止 PID
 
-RL 策略在停车时仍可能输出很小的非零轮速，单靠轮速度 PD 难以使轮子绝对静止。`MujocoDeployWl` 因此提供可选的停车 PID：保留策略原始轮速目标，并在接近静止时为每个轮子叠加一个以实际轮速为反馈的修正量。该修正是**目标轮速修正**，不是直接施加到 actuator 的力矩；修正后的目标仍由原有轮速度 PD 转换为力矩。
+停车 PID 在轮动作缩放前叠加修正量，修正后的动作会进入下一次策略观测。
 
 PID 仅在以下条件同时满足时激活：
 
@@ -458,24 +304,12 @@ PID 仅在以下条件同时满足时激活：
 ```text
 pid_output = clip(kp * error + ki * integral(error) + kd * derivative(error),
                   -output_limit, output_limit)
-target_wheel_velocity = policy_target_wheel_velocity + pid_output
+target_wheel_velocity = (policy_wheel_action + pid_output) * action_scale_vel
 ```
 
 PID 输出带有限幅和抗积分饱和：当输出已经饱和且当前误差会让其进一步饱和时，暂停积分累积。首次激活时会把历史误差初始化为当前误差，避免微分项产生突变；PID 退出或仿真重置时，会清空积分、历史误差和激活状态。速度指令非零或轮组速度尚高时，轮速目标完全由策略输出决定。
 
-当前 `Zb02wTsConfig` 已启用该功能，参数为：
-
-```python
-@dataclass(frozen=True, kw_only=True)
-class Zb02wTsConfig(Zb02wRoughConfig):
-    wheel_stop_pid_enabled: bool = True
-    wheel_stop_pid_kp: float = 1.0
-    wheel_stop_pid_ki: float = 2.0
-    wheel_stop_pid_kd: float = 0.00005
-    wheel_stop_pid_output_limit: float = 20.0
-```
-
-`XgTsGaitConfig` 默认关闭停车 PID，保留可配置的 PID 参数，其余现有 M20 / ZB02W 配置默认关闭停车 PID。调参时建议先限制 `wheel_stop_pid_output_limit`，再依次调整 `kp`、`ki` 和 `kd`，并观察停车阶段的各轮速度及目标轮速，避免振荡或积分累积过快。当前代码中的 `wheel_action_vel_deadzone` 仅被读取，相关死区处理已注释，因此该字段不会使策略轮速自动归零。
+XG Flat、XG TS Gait 和 ZG TS Gait 默认启用停车 PID。跌倒恢复和 ZG Gyrate 默认关闭。
 
 ## 配置要点
 
@@ -483,104 +317,47 @@ class Zb02wTsConfig(Zb02wRoughConfig):
 
 ```text
 MujocoSimConfig
-├── WheelLeggedConfig
-│   ├── M20FlatConfig
-│   │   └── M20RoughConfig
-│   ├── Zb02wFlatConfig
-│   │   ├── Zb02wGyrateConfig
-│   │   │   └── Zb02wUprightConfig
-│   │   └── Zb02wRoughConfig
-│   │       └── Zb02wTsConfig
-│   │           └── Zb02wDepthConfig
-│   └── XgTsGaitConfig
-│       ├── XgFlatConfig
-│       └── XgFallRecConfig
-└── Wh044xConfig
+└── WheelLeggedConfig
+    ├── XgTsGaitConfig
+    │   ├── XgFlatConfig
+    │   └── XgFallRecConfig
+    └── ZgTsGaitConfig
+        ├── ZgGyrateConfig
+        └── ZgFallRecConfig
 ```
 
-M20 / ZB02W 的 Rough 和 TS 配置继承对应机器人的 Flat 配置；XG 以 TS gait 配置为基础派生 Flat 和跌倒恢复配置。所有序列参数使用 tuple；需要调整配置时应继续创建子类，而不是修改已有配置实例。
+序列参数使用 tuple。可通过构造参数覆盖默认值。
 
 | 字段 | 作用 |
 |---|---|
 | `simulation_dt` | MuJoCo 仿真步长 |
 | `control_decimation` | 每多少个仿真步更新一次策略 / 控制指令 |
-| `policy_path` | M20 / ZB02W / XG 的 ONNX 策略路径 |
+| `policy_path` | XG / ZG 的 ONNX 策略路径 |
 | `xml_path` | 机器人 MJCF 路径 |
 | `terrain_xml_path` | 可选地形 MJCF；rough 配置使用 |
 | `plotjuggler_enabled` | 是否启用可选 PlotJuggler UDP 遥测；轮足配置默认开启，其他配置默认关闭 |
-| `depth_camera_link`, `depth_camera_pos`, `depth_camera_quat` | 深度相机挂载 link、位置及训练端 `+X` 前向坐标约定下的 `wxyz` 姿态；初始化时自动转换到 MuJoCo 相机轴 |
-| `depth_camera_width`, `depth_camera_height`, `depth_camera_fovy` | 深度图分辨率及垂直视场角 |
-| `depth_camera_near` | 深度相机绝对近裁剪距离；初始化时按 `model.stat.extent` 换算为 MuJoCo `znear` |
-| `depth_camera_update_period`, `depth_min`, `depth_max` | 深度更新周期和有效距离范围 |
-| `depth_camera_display` | 是否用 Matplotlib 实时显示 `turbo` 伪彩色深度图 |
-| `depth_camera_display_update_period` | Matplotlib 预览刷新周期；默认为 `0.1 s`（10 Hz） |
-| `depth_camera_display_scale` | Matplotlib 预览的最近邻整数放大倍数；默认为 `4` |
-| `depth_pointcloud_display` | 是否在 MuJoCo 3D viewer 中显示深度点云 |
-| `depth_pointcloud_stride`, `depth_pointcloud_radius` | 点云像素采样间隔和球形点半径；默认分别为 `1` 和 `0.01 m` |
 | `num_obs`, `num_obs_hist`, `num_actions` | 策略观测、历史和动作维度 |
 | `leg_joint_idx`, `wheel_joint_idx` | MuJoCo state 中的腿 / 轮关节索引 |
 | `leg_actions_to_mujoco`, `wheel_actions_to_mujoco` | 策略动作到 MuJoCo actuator 的映射 |
 | `kpsPos`, `kdsPos`, `kpsVel`, `kdsVel` | 腿位置 PD 与轮速度 PD 增益 |
 | `action_scale_pos`, `action_scale_vel` | 策略动作到目标位置 / 速度的缩放 |
 | `cmd_range`, `cmd_deadzone` | 手柄速度范围与死区 |
-| `max_command_rate` | M20 / ZB02W / XG 指令变化率上限 |
+| `max_command_rate` | XG / ZG 指令变化率上限 |
 | `remote_enabled` | 是否同时启用 TCP 虚拟手柄和 mjviser Web viewer；默认关闭 |
 | `remote_host` | 两个远程服务的监听地址；默认 `127.0.0.1` |
-| `remote_gamepad_port`, `remote_viewer_port` | 虚拟手柄与 Web viewer 端口；默认分别为 `5555`、`8080` |
+| `remote_gamepad_port`, `remote_viewer_port` | 虚拟手柄与 Web viewer 端口；默认分别为 `5555`、`28080` |
 | `remote_viewer_update_hz` | mjviser 场景更新频率；默认 `30 Hz` |
 | `wheel_stop_pid_enabled` | 是否启用接近静止时的轮速 PID 修正；未配置时为 `false` |
 | `wheel_stop_pid_kp`, `wheel_stop_pid_ki`, `wheel_stop_pid_kd` | 轮子静止 PID 的比例、积分和微分增益；未配置时为 `0.0` |
 | `wheel_stop_pid_output_limit` | 单个轮子的 PID 目标轮速修正绝对值上限，必须大于 0；未配置时为 `5.0` |
-| `is_rnn` | 是否由通用 `MujocoDeployWl` 按 `h_in/c_in` RNN 接口维护隐藏状态；`zb02w_gyrate` 和 `zb02w_upright` 的 GRU 由入口脚本管理，因此配置为 `false` |
+| `is_rnn` | 是否由轮足基类维护 LSTM 的 `h_in/c_in` 状态 |
 
 部署时，观测的顺序、缩放、关节排列和动作缩放必须与训练端完全一致；修改这些字段前应同时核对训练配置和导出的 ONNX 输入 / 输出。
 
-## 项目结构
-
-```text
-mujoco_sim/
-├── run_script.py              # 统一入口，根据 --filename 执行 scripts/ 下的脚本
-├── remote_client.py           # 本地手柄发送与 mjviser 浏览器入口
-├── configs/                   # dataclass 配置：公共基类及各机器人 Flat/Rough/TS 子类
-├── scripts/
-│   ├── base/
-│   │   ├── base.py            # 通用仿真循环
-│   │   ├── base_wl.py         # 轮足 ONNX 推理与 PD 控制
-│   │   └── base_wh.py         # WH 类机器人扩展点
-│   ├── m20_flat.py
-│   ├── m20_rough.py
-│   ├── zb02w_flat.py
-│   ├── zb02w_rough.py
-│   ├── zb02w_gyrate.py
-│   ├── zb02w_upright.py
-│   ├── zb02w_ts.py
-│   ├── zb02w_depth.py
-│   ├── xg_ts_gait.py
-│   └── wh044x.py
-├── robots/
-│   ├── M20_mjcf/              # M20 模型与 mesh
-│   ├── ball/                  # 抗冲击测试弹丸
-│   └── terrains/              # rough 台阶地形
-├── utils/
-│   ├── deploy_func.py         # 四元数和 PD 工具
-│   ├── gait_generator.py      # 步态相位生成器
-│   ├── gamepad_pygame.py      # pygame 手柄封装与诊断入口
-│   ├── remote_gamepad.py      # SSH/TCP 手柄发送端与虚拟手柄
-│   └── projectile.py          # 弹丸管理器
-├── tools/
-│   ├── rsync_web.py           # 模型拉取与文件同步启动入口
-│   ├── urdf2xml_web.py        # URDF 转换启动入口
-│   ├── pt_model_web.py        # PT 子网络替换启动入口
-│   ├── core/                 # 模型拉取、rsync、URDF 转换功能模块
-│   ├── web/                  # Web 服务、任务管理与 HTTP 接口
-│   └── templates/            # HTML 页面
-└── test/                      # 调试脚本与 notebook（部分依赖旧工程路径）
-```
-
 ## 添加新机器人或场景
 
-1. 在 `configs/` 中继承对应机器人的 Flat 配置类，只覆盖新场景需要修改或新增的字段。
-2. 在 `scripts/` 新建同名入口脚本，实例化该配置类并传给 `MujocoDeploy`、`MujocoDeployWl` 或 `MujocoDeployWh` 子类。
+1. 在 `configs/` 中定义配置类。新轮足机器人继承 `WheelLeggedConfig`，同一机器人的场景可复用其配置。
+2. 在 `scripts/` 新建入口，直接继承 `scripts/base/base_wl.py` 中对应的通用基类。具体入口之间不互相导入或继承。共用部署逻辑放入该基类模块。
 3. 按控制方式实现 `update_obs()`、`update_model_in()`、`update_action()`、`update_tau()`；需要初始化或重置内部状态时覆盖 `_init_control()` / `_reset_control()`。
 4. 核对 observation、action、关节和 actuator 的维度及顺序。
 5. 使用 `python mujoco_sim/run_script.py --filename=<name>` 启动。

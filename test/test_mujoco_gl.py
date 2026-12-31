@@ -36,11 +36,11 @@ def test_run_script_selects_egl_before_loading_target(monkeypatch):
 
     monkeypatch.setattr(run_script.runpy, "run_path", fake_run_path)
 
-    run_script.main(["--filename=zb02w_depth"])
+    run_script.main(["--filename=xg_ts_gait"])
 
     assert loaded == [
         (
-            os.path.join(run_script.WORK_DIR, "scripts", "zb02w_depth.py"),
+            os.path.join(run_script.WORK_DIR, "scripts", "xg_ts_gait.py"),
             "__main__",
             "egl",
         )

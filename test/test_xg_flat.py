@@ -1,4 +1,3 @@
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,8 +13,8 @@ from mujoco_sim.configs import (
     XgFlatConfig,
     XgTsGaitConfig,
 )
+from mujoco_sim.scripts.base.base_wl import MujocoDeployWlVel
 from mujoco_sim.scripts.xg_flat import XgFlatDeploy
-from mujoco_sim.scripts.zb02w_flat import Zb02wFlatDeploy
 from mujoco_sim.utils.gait_phase_generator import CommandGaitPhaseGenerator
 
 
@@ -36,26 +35,12 @@ class ScriptedGamepad:
 
 
 @pytest.fixture
-def deploy(monkeypatch, tmp_path):
+def deploy(monkeypatch):
     def no_hardware_gamepad(self):
         self.gamepad = ScriptedGamepad()
         self.remote_enabled = False
 
-    def build_test_scene(self, robot_xml_path, ball_xml_path, terrain_xml_path=None):
-        # Load the real robot and projectile without writing into the asset tree.
-        merged = ET.Element("mujoco")
-        for path in (robot_xml_path, ball_xml_path):
-            path = Path(path).resolve()
-            root = ET.parse(path).getroot()
-            for asset in root.findall("./asset/*[@file]"):
-                asset.set("file", str((path.parent / asset.get("file")).resolve()))
-            merged.extend(root)
-        merged_path = tmp_path / "scene.xml"
-        ET.ElementTree(merged).write(merged_path, encoding="utf-8")
-        return str(merged_path)
-
     monkeypatch.setattr(XgFlatDeploy, "_init_gamepad", no_hardware_gamepad)
-    monkeypatch.setattr(XgFlatDeploy, "_build_merged_xml", build_test_scene)
     instance = XgFlatDeploy(XgFlatConfig(plotjuggler_enabled=False))
     instance.reset()
     mujoco.mj_forward(instance.robot, instance.data)
@@ -216,7 +201,7 @@ def test_gait_updates_once_per_completed_interval_with_previous_command(deploy, 
         self.counter += 1
 
     monkeypatch.setattr(deploy.gait, "update", tracked_update)
-    monkeypatch.setattr(Zb02wFlatDeploy, "step", parent_step)
+    monkeypatch.setattr(MujocoDeployWlVel, "step", parent_step)
     for _ in range(81):
         deploy.step()
     assert len(observed) == 3
@@ -273,7 +258,7 @@ def test_real_flat_policy_runs_500_control_intervals_headless(deploy):
 
 
 def test_xg_flat_reset_uses_training_base_height(monkeypatch):
-    monkeypatch.setattr(Zb02wFlatDeploy, "reset", lambda self: None)
+    monkeypatch.setattr(MujocoDeployWlVel, "reset", lambda self: None)
     deploy = object.__new__(XgFlatDeploy)
     deploy.data = type("Data", (), {"qpos": np.zeros(23)})()
 

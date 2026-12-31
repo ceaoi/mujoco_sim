@@ -1,6 +1,7 @@
-import numpy as np
 import mujoco
-from mujoco_sim.configs import M20FlatConfig
+import numpy as np
+
+from mujoco_sim.configs import XgFlatConfig
 from mujoco_sim.utils.deploy_func import (
     quat_conjugate,
     quat_mult,
@@ -10,7 +11,7 @@ from mujoco_sim.utils.deploy_func import (
 
 __test__ = False  # Manual MuJoCo diagnostic; run this module directly.
 
-config = M20FlatConfig()
+config = XgFlatConfig()
 xml_path = str(config.xml_path)
 base_name = "base_link"
 

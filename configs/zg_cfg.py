@@ -53,6 +53,7 @@ class ZgTsGaitConfig(WheelLeggedConfig):
     is_rnn: bool = True
 
     gait_freq_range: tuple[float, float] = (1.2, 2.0)
+    gait_yaw_weight: float = 0.5
     gait_command_threshold: float = 0.01
     gait_turning_speed_threshold: float = 2.0
 
